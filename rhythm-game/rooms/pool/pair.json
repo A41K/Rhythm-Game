@@ -10,8 +10,7 @@
     "............."
   ],
   "enemies": {
-	"a": {},
+	"a": { "sprite": "res://assets/leftstar.png" },
 	"b": { "chart": "res://charts/hard.json" }
-  },
-  "doors": { "left": "res://rooms/room_2.json" }
+  }
 }

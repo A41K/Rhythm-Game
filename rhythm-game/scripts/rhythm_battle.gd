@@ -3,6 +3,7 @@ extends Node2D
 
 signal note_judged(judgment: String, lane: int)  # "Perfect", "Good", "Bad", "Miss"
 signal chart_finished
+signal qte_succeeded(heal_amount: float) 
 
 const LANES: int = 4
 const LANE_WIDTH: float = 90.0
@@ -16,16 +17,21 @@ const JUDGE_TEXTURES: Dictionary = {
 	"Bad": "res://assets/ui/judge_bad.png",
 	"Miss": "res://assets/ui/judge_miss.png",
 }
-const JUDGE_TIME: float = 0.4
-const JUDGE_SIZE: float = 100.0
+const JUDGE_TIME: float = 0.6
+const JUDGE_SIZE: float = 200.0
+const COUNT_IN_BEATS: int = 4
+const QTE_GAP_MIN: float = 8.0 
+const QTE_GAP_MAX: float = 14.0
+const QTE_WINDOW: float = 1.5  
+const QTE_HEAL: float = 10.0
 const LANE_KEYS: Array = [
 	[KEY_LEFT, KEY_D], [KEY_DOWN, KEY_F], [KEY_UP, KEY_J], [KEY_RIGHT, KEY_K]
 ]
 
-@export var scroll_speed: float = 600.0  # pixels per second
+@export var scroll_speed: float = 600.0  
 @export var perfect_window: float = 0.045  
 @export var good_window: float = 0.090
-@export var bad_window: float = 0.135
+@export var bad_window: float = 0.135  
 
 enum State { PENDING, HIT, MISSED }
 
@@ -38,9 +44,15 @@ var last_judgment: String = ""
 var judgment_timer: float = 0.0
 var beat_pulse: float = 0.0
 var lane_flash: Array[float] = [0.0, 0.0, 0.0, 0.0]
-var note_tex: Array[Texture2D] = []
+var note_tex: Array[Texture2D] = []  
 var receptor_tex: Array[Texture2D] = []
-var judge_tex: Dictionary = {}
+var judge_tex: Dictionary = {} 
+var qte_active: bool = false
+var qte_left: float = 0.0
+var qte_next: float = 6.0
+var qte_result: String = ""
+var qte_result_ok: bool = false
+var qte_result_timer: float = 0.0
 
 
 func _ready() -> void:
@@ -61,9 +73,11 @@ func _on_beat(_beat_number: int) -> void:
 func start_chart(chart_path: String, song_path: String = "", reset_stats: bool = true) -> void:
 	notes.clear()
 	finished = false
+	qte_active = false
 	if reset_stats:
 		score = 0
 		combo = 0
+		qte_next = randf_range(QTE_GAP_MIN, QTE_GAP_MAX) * 0.6  
 
 	var chart: Dictionary = _load_chart(chart_path)
 	var bpm: float = float(chart.get("bpm", 120.0))
@@ -78,14 +92,16 @@ func start_chart(chart_path: String, song_path: String = "", reset_stats: bool =
 	notes.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["time"] < b["time"])
 
 	var stream: AudioStream = null
-	if song_path != "":
-		stream = load(song_path)
-	Conductor.start(stream, bpm, offset, 2.0)
+	var song: String = song_path if song_path != "" else str(chart.get("song", ""))
+	if song != "" and ResourceLoader.exists(song):
+		stream = load(song)
+	Conductor.start(stream, bpm, offset, spb * COUNT_IN_BEATS)  
 	active = true
 
 
 func stop() -> void:
 	active = false
+	qte_active = false
 	notes.clear()
 	Conductor.stop()
 	queue_redraw()
@@ -99,6 +115,10 @@ func _process(delta: float) -> void:
 	for i in LANES:
 		lane_flash[i] = maxf(0.0, lane_flash[i] - delta * 6.0)
 
+	qte_result_timer = maxf(0.0, qte_result_timer - delta)
+	if Conductor.song_position > 0.0 and not finished: 
+		_tick_qte(delta)
+
 	if not finished:
 		var t: float = Conductor.song_position - Conductor.input_offset
 		var pending_left: int = 0
@@ -108,7 +128,7 @@ func _process(delta: float) -> void:
 			if t - float(notes[i]["time"]) > bad_window:
 				_register(i, "Miss")
 				if not active:
-					return
+					return 
 			else:
 				pending_left += 1
 		if pending_left == 0 and not notes.is_empty():
@@ -125,10 +145,36 @@ func _unhandled_input(event: InputEvent) -> void:
 			Conductor.input_offset += 0.005
 	if not active:
 		return
+	if qte_active and event is InputEventKey and event.pressed and not event.echo \
+			and (event.physical_keycode == KEY_SPACE or event.keycode == KEY_SPACE):
+		qte_active = false
+		qte_next = randf_range(QTE_GAP_MIN, QTE_GAP_MAX)
+		qte_result = "+%d HP" % int(QTE_HEAL)
+		qte_result_ok = true
+		qte_result_timer = 0.9
+		qte_succeeded.emit(QTE_HEAL)
+		get_viewport().set_input_as_handled()
+		return
 	for lane in LANES:
 		if event.is_action_pressed("lane_%d" % lane):
 			lane_flash[lane] = 1.0
 			_try_hit(lane)
+
+
+func _tick_qte(delta: float) -> void:
+	if qte_active:
+		qte_left -= delta
+		if qte_left <= 0.0: 
+			qte_active = false
+			qte_next = randf_range(QTE_GAP_MIN, QTE_GAP_MAX)
+			qte_result = "TOO SLOW"
+			qte_result_ok = false
+			qte_result_timer = 0.7
+	else:
+		qte_next -= delta
+		if qte_next <= 0.0:
+			qte_active = true
+			qte_left = QTE_WINDOW
 
 
 func _try_hit(lane: int) -> void:
@@ -138,7 +184,7 @@ func _try_hit(lane: int) -> void:
 	for i in notes.size():
 		var n: Dictionary = notes[i]
 		if float(n["time"]) - t > bad_window:
-			break
+			break  
 		if n["state"] != State.PENDING or n["lane"] != lane:
 			continue
 		var dt: float = absf(float(n["time"]) - t)
@@ -146,7 +192,7 @@ func _try_hit(lane: int) -> void:
 			best = i
 			best_dt = dt
 	if best == -1 or best_dt > bad_window:
-		return
+		return  
 	if best_dt <= perfect_window:
 		_register(best, "Perfect")
 	elif best_dt <= good_window:
@@ -172,7 +218,7 @@ func _register(index: int, judgment: String) -> void:
 			combo = 0
 	last_judgment = judgment
 	judgment_timer = JUDGE_TIME
-	note_judged.emit(judgment, int(n["lane"]))
+	note_judged.emit(judgment, int(n["lane"])) 
 
 func _draw() -> void:
 	if not active:
@@ -220,6 +266,23 @@ func _draw() -> void:
 	draw_string(font, Vector2(left, vp.y - 24), "offset %+d ms  ( [ ] to adjust )" % roundi(Conductor.input_offset * 1000.0), HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
 	if judgment_timer > 0.0:
 		_draw_judgment(font, left, panel_w, hit_y)
+	_draw_qte(font, left)
+
+func _draw_qte(font: Font, left: float) -> void:
+	var center: Vector2 = Vector2(left - 16.0 - 100.0, 150.0)
+	if qte_active:
+		var p: float = clampf(qte_left / QTE_WINDOW, 0.0, 1.0) 
+		var pulse: float = 1.0 + 0.06 * sin(Time.get_ticks_msec() * 0.02)
+		draw_circle(center, 44.0 * pulse, Color(0.25, 0.8, 0.35, 0.35))
+		draw_arc(center, 44.0, 0.0, TAU, 48, Color("6bbf35"), 4.0)
+		draw_arc(center, 44.0 + 60.0 * p, 0.0, TAU, 64, Color(1, 1, 1, 0.9), 3.0)
+		draw_string(font, center + Vector2(-60.0, 8.0), "SPACE", HORIZONTAL_ALIGNMENT_CENTER, 120.0, 24)
+		draw_string(font, center + Vector2(-60.0, 128.0), "QUICK! HEAL", HORIZONTAL_ALIGNMENT_CENTER, 120.0, 18)
+	elif qte_result_timer > 0.0:
+		var a: float = clampf(qte_result_timer / 0.4, 0.0, 1.0)
+		var col: Color = Color("6bbf35") if qte_result_ok else Color(1, 1, 1, 0.6)
+		col.a *= a
+		draw_string(font, center + Vector2(-60.0, 8.0 - 20.0 * (1.0 - qte_result_timer)), qte_result, HORIZONTAL_ALIGNMENT_CENTER, 120.0, 24, col)
 
 
 func _draw_judgment(font: Font, left: float, panel_w: float, hit_y: float) -> void:
@@ -252,7 +315,6 @@ func _load_chart(path: String) -> Dictionary:
 		if b % 4 == 3:
 			generated.append({"beat": b + 0.5, "lane": randi() % LANES})
 	return {"bpm": 120.0, "offset": 0.0, "notes": generated}
-
 
 func _load_lane_textures(prefix: String) -> Array[Texture2D]:
 	var result: Array[Texture2D] = []

@@ -5,12 +5,16 @@ const ROWS: int = 7
 const TILE: float = 80.0
 const ROOM_RECT: Rect2 = Rect2(56, 44, 1040, 560) 
 const ENGAGE_RANGE: float = 75.0
+const ENGAGE_COOLDOWN: float = 1.2 
+const SYNC_PHYSICS_TO_REFRESH: bool = true  
 const DAMAGE_TO_ENEMY: Dictionary = {"Perfect": 6.0, "Good": 4.0, "Bad": 2.0}
 const MISS_DAMAGE_TO_PLAYER: float = 5.0
 const PIXEL_ART: bool = true
 const DOOR_DEPTH: float = 40.0 
 const DOOR_ENTRY_OFFSET: float = 100.0 
-const DEFAULT_BG: String = "res://assets/sprites/room_bg.png"
+const DEFAULT_BG: String = "res://assets/"
+const BANNER_Y: float = 96.0
+const BANNER_SIZE: int = 40
 const DEFAULT_ROCK: String = "res://assets/sprites/rock.png"
 const DEFAULT_DOOR_OPEN: String = "res://assets/sprites/door_open.png"
 const DEFAULT_DOOR_CLOSED: String = "res://assets/sprites/door_closed.png"
@@ -23,7 +27,7 @@ const DEFAULT_ROOM: Dictionary = {
 		".............",
 		".............",
 		".............",
-		".P....a......",
+		".............",
 		".............",
 		".............",
 		".............",
@@ -51,6 +55,7 @@ var battle: RhythmBattle
 var enemies: Array[Enemy] = []
 var active_enemy: Enemy = null
 var fighting: bool = false
+var engage_cooldown: float = 0.0
 var room_cleared: bool = false
 var leaving: bool = false
 var state_text: String = ""
@@ -75,6 +80,10 @@ var door_closed_tex: Texture2D = null
 
 func _ready() -> void:
 	Conductor.stop()
+	if SYNC_PHYSICS_TO_REFRESH:
+		var hz: float = DisplayServer.screen_get_refresh_rate()
+		if hz > 0.0:
+			Engine.physics_ticks_per_second = clampi(roundi(hz), 60, 240)
 	if PIXEL_ART:
 		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
@@ -104,6 +113,7 @@ func _ready() -> void:
 	if PIXEL_ART:
 		battle.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	battle.note_judged.connect(_on_note_judged)
+	battle.qte_succeeded.connect(_on_qte_succeeded)
 	battle.chart_finished.connect(_on_chart_finished)
 	player.died.connect(_on_player_died)
 
@@ -272,7 +282,6 @@ func _spawn_player() -> void:
 	if saved_hp > 0.0:
 		player.hp = minf(saved_hp, player.max_hp)
 
-	print("PLAYER SPRITE TEST: ", player.sprite)
 
 func _spawn_enemies() -> void:
 	if room_cleared:
@@ -283,8 +292,6 @@ func _spawn_enemies() -> void:
 		var enemy: Enemy = _make_enemy(defs.get(type_key, {}), type_key)
 		enemy.position = _cell_center(s["cell"])
 		enemy.target = player
-		print(enemy.get_script().resource_path)
-		print(enemy.get_script().get_script_method_list())
 		enemy.path_to = _nav_path
 		enemy.random_point = _nav_random_point
 		add_child(enemy)
@@ -315,8 +322,21 @@ func _make_enemy(def_in: Variant, type_key: String) -> Enemy:
 	if enemy == null:
 		enemy = Enemy.new()
 
-	if def.has("chart"):
+	if def.has("sprite"):  
+		var sprite_file: String = str(def["sprite"])
+		if ResourceLoader.exists(sprite_file):
+			enemy.sprite_path = sprite_file
+		else:
+			push_warning("Room '%s': enemy sprite '%s' not found, keeping the default." % [room_path, sprite_file])
+	if def.has("color"):  
+		enemy.color = Color(str(def["color"]))
+	if def.has("chart"):  
 		enemy.chart_path = str(def["chart"])
+		enemy.random_chart = false
+	if def.has("charts"):
+		enemy.chart_pool.assign(def["charts"])
+	if def.has("chart_dir"): 
+		enemy.chart_dir = str(def["chart_dir"])
 	if def.has("song"):
 		enemy.song_path = str(def["song"])
 	var props: Dictionary = def.get("props", {})
@@ -387,14 +407,23 @@ func _use_door(side: String) -> void:
 	Conductor.stop()
 	get_tree().reload_current_scene.call_deferred()
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
+	engage_cooldown = maxf(0.0, engage_cooldown - delta)
 	if fighting or leaving or state_text != "":
 		return
 	if not room_cleared:
+		if engage_cooldown > 0.0:
+			return
+		var nearest: Enemy = null
+		var best: float = ENGAGE_RANGE
 		for e in enemies:
-			if player.global_position.distance_to(e.global_position) < ENGAGE_RANGE:
-				_start_fight(e)
-				return
+			var d: float = player.global_position.distance_to(e.global_position)
+			if d < best:
+				best = d
+				nearest = e
+		if nearest != null:
+			_start_fight(nearest)
+			return
 	else:
 		for side: String in doors:
 			if _door_rect(side).has_point(player.position):
@@ -426,7 +455,7 @@ func _start_fight(e: Enemy) -> void:
 	for other in enemies:
 		if other != e:
 			other.hold = true 
-	battle.start_chart(e.chart_path, e.song_path)
+	battle.start_chart(e.pick_chart(), e.song_path)
 
 
 func _on_note_judged(judgment: String, _lane: int) -> void:
@@ -446,9 +475,16 @@ func _on_note_judged(judgment: String, _lane: int) -> void:
 		active_enemy.take_hit(dmg)
 
 
+func _on_qte_succeeded(amount: float) -> void:
+	if state_text != "":
+		return
+	player.heal(amount)
+	_popup("+%d HP" % int(amount), player.global_position + Vector2(-20, -50), Color("6bbf35"))
+
+
 func _on_chart_finished() -> void:
 	if fighting and active_enemy != null:
-		battle.start_chart(active_enemy.chart_path, active_enemy.song_path, false)
+		battle.start_chart(active_enemy.pick_chart(), active_enemy.song_path, false)
 
 
 func _on_enemy_died(e: Enemy) -> void:
@@ -458,6 +494,7 @@ func _on_enemy_died(e: Enemy) -> void:
 		active_enemy = null
 		battle.stop()
 		player.can_move = true
+		engage_cooldown = ENGAGE_COOLDOWN
 		for other in enemies:
 			other.hold = false
 	e.queue_free()
@@ -502,9 +539,9 @@ func _draw() -> void:
 		else:
 			draw_rect(rect.grow(-4.0), Color("4a4d63"))
 			draw_rect(rect.grow(-4.0), Color("1d1e29"), false, 3.0)
-		draw_rect(Rect2(40, 12, 200, 16), Color(0, 0, 0, 0.5))
-		draw_rect(Rect2(40, 12, 200.0 * clampf(player.hp / player.max_hp, 0.0, 1.0), 16), Color("4fc3f7"))
-		draw_string(font, Vector2(248, 26), "HP %d" % int(player.hp), HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
+	draw_rect(Rect2(40, 12, 200, 16), Color(0, 0, 0, 0.5))
+	draw_rect(Rect2(40, 12, 200.0 * clampf(player.hp / player.max_hp, 0.0, 1.0), 16), Color("4fc3f7"))
+	draw_string(font, Vector2(248, 26), "HP %d" % int(player.hp), HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
 	draw_string(font, Vector2(330, 26), "%s   (%d left)" % [str(room_data.get("name", "")), enemies.size()], HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
 
 	_draw_minimap()
@@ -516,7 +553,10 @@ func _draw() -> void:
 	if state_text != "":
 		draw_string(font, Vector2(0, 330), state_text, HORIZONTAL_ALIGNMENT_CENTER, 760, 32)
 	elif banner_timer > 0.0:
-		draw_string(font, Vector2(0, 330), banner_text, HORIZONTAL_ALIGNMENT_CENTER, 760, 32, Color(1, 1, 1, clampf(banner_timer, 0.0, 1.0)))
+		var fade: float = clampf(banner_timer, 0.0, 1.0)
+		var banner_pos: Vector2 = Vector2(ROOM_RECT.position.x, BANNER_Y)
+		draw_string_outline(font, banner_pos, banner_text, HORIZONTAL_ALIGNMENT_CENTER, ROOM_RECT.size.x, BANNER_SIZE, 8, Color(0, 0, 0, fade))
+		draw_string(font, banner_pos, banner_text, HORIZONTAL_ALIGNMENT_CENTER, ROOM_RECT.size.x, BANNER_SIZE, Color(1, 1, 1, fade))
 
 func _draw_minimap() -> void:
 	var cell_size: Vector2 = Vector2(24, 17)
@@ -584,8 +624,32 @@ func _build_walls() -> void:
 func _build_rocks() -> void:
 	var body: StaticBody2D = StaticBody2D.new()
 	add_child(body)
+	var solid: Dictionary = {}
 	for cell in rocks:
-		_add_box(body, Rect2(ROOM_RECT.position + Vector2(cell) * TILE, Vector2(TILE, TILE)))
+		solid[cell] = true
+	var taken: Dictionary = {}
+	for row in ROWS:
+		for col in COLS:
+			var start: Vector2i = Vector2i(col, row)
+			if not solid.has(start) or taken.has(start):
+				continue
+			var w: int = 1
+			while solid.has(Vector2i(col + w, row)) and not taken.has(Vector2i(col + w, row)):
+				w += 1
+			var h: int = 1
+			var can_grow: bool = true
+			while can_grow:
+				for x in w:
+					var k: Vector2i = Vector2i(col + x, row + h)
+					if not solid.has(k) or taken.has(k):
+						can_grow = false
+						break
+				if can_grow:
+					h += 1
+			for yy in h:
+				for xx in w:
+					taken[Vector2i(col + xx, row + yy)] = true
+			_add_box(body, Rect2(ROOM_RECT.position + Vector2(start) * TILE, Vector2(w, h) * TILE))
 
 
 func _add_box(body: StaticBody2D, rect: Rect2) -> void:

@@ -9,6 +9,5 @@
 	".#.........#.",
     "............."
   ],
-  "enemies": { "a": {} },
-  "doors": { "left": "res://rooms/start.json", "right": "res://rooms/room_3.json" }
+  "enemies": { "a": {} }
 }

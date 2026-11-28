@@ -4,3 +4,4 @@
 
 [node name="Room" type="Node2D" unique_id=1896681300]
 script = ExtResource("1")
+rooms_per_floor = 6
