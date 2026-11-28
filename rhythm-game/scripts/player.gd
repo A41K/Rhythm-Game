@@ -6,9 +6,9 @@ signal died
 @export var max_hp: float = 100.0
 @export_file("*.png", "*.webp", "*.jpg") var sprite_path: String = "res://assets/leftcircle.png"
 @export var move_speed: float = 220.0
-@export var acceleration: float = 1500.0  
-@export var friction: float = 1700.0 
-@export var turn_boost: float = 1.5  
+@export var acceleration: float = 1500.0  # px/s^2 while a key is held (~0.15s to full speed)
+@export var friction: float = 1700.0  # px/s^2 when you let go
+@export var turn_boost: float = 1.5 
 @export var collision_radius: float = 20.0
 @export var sprite_height: float = 64.0
 @export var art_faces_right: bool = true
@@ -16,7 +16,7 @@ signal died
 
 var hp: float = 100.0
 var dead: bool = false
-var can_move: bool = true  
+var can_move: bool = true
 var lunge: Vector2 = Vector2.ZERO
 var hurt_flash: float = 0.0
 var heal_flash: float = 0.0
@@ -25,8 +25,8 @@ var sprite: Texture2D = null
 var looking_left: bool = false
 var walk_t: float = 0.0
 
-
 func _ready() -> void:
+	InputConfig.setup()
 	motion_mode = CharacterBody2D.MOTION_MODE_FLOATING
 	hp = max_hp
 	if ResourceLoader.exists(sprite_path):
@@ -40,23 +40,21 @@ func _ready() -> void:
 
 
 func _on_beat(_beat_number: int) -> void:
-	if not can_move: 
+	if not can_move:
 		beat_pulse = 1.0
 
 
 func _physics_process(delta: float) -> void:
 	var dir: Vector2 = Vector2.ZERO
 	if can_move and not dead:
-		dir.x = float(Input.is_physical_key_pressed(KEY_D) or Input.is_action_pressed("ui_right")) - float(Input.is_physical_key_pressed(KEY_A) or Input.is_action_pressed("ui_left"))
-		dir.y = float(Input.is_physical_key_pressed(KEY_S) or Input.is_action_pressed("ui_down")) - float(Input.is_physical_key_pressed(KEY_W) or Input.is_action_pressed("ui_up"))
-		dir = dir.limit_length(1.0)
+		dir = Input.get_vector("move_left", "move_right", "move_up", "move_down")
 
 	var wanted: Vector2 = dir * move_speed
 	var rate: float = friction
 	if dir != Vector2.ZERO:
 		rate = acceleration
 		if velocity.dot(wanted) < 0.0:
-			rate *= turn_boost
+			rate *= turn_boost 
 	velocity = velocity.move_toward(wanted, rate * delta)
 	move_and_slide()
 

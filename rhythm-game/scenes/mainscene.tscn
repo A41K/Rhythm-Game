@@ -1,6 +1,60 @@
 [gd_scene format=3 uid="uid://54nyey11bvcm"]
 
 [ext_resource type="Script" uid="uid://cv4fgcyw8dgnk" path="res://scripts/button.gd" id="1_hm37i"]
+[ext_resource type="StyleBox" uid="uid://befjjm065c4x4" path="res://assets/Button_style.tres" id="2_golqe"]
+
+[sub_resource type="FontFile" id="FontFile_wsqjw"]
+cache/0/variation_coordinates = {}
+cache/0/face_index = 0
+cache/0/embolden = 0.0
+cache/0/transform = Transform2D(1, 0, 0, 1, 0, 0)
+cache/0/spacing_top = 0
+cache/0/spacing_bottom = 0
+cache/0/spacing_space = 0
+cache/0/spacing_glyph = 0
+cache/0/baseline_offset = 0.0
+cache/0/16/0/ascent = 0.0
+cache/0/16/0/descent = 0.0
+cache/0/16/0/underline_position = 0.0
+cache/0/16/0/underline_thickness = 0.0
+cache/0/16/0/scale = 1.0
+cache/0/64/0/ascent = 0.0
+cache/0/64/0/descent = 0.0
+cache/0/64/0/underline_position = 0.0
+cache/0/64/0/underline_thickness = 0.0
+cache/0/64/0/scale = 1.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_4c2fu"]
+bg_color = Color(0, 0, 0, 1)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+corner_detail = 6
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_nx3wj"]
+bg_color = Color(0.2664393, 0.6598487, 7.70092e-07, 1)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+corner_detail = 6
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_nshjd"]
+bg_color = Color(0, 0, 0, 1)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+corner_detail = 6
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_mo382"]
+bg_color = Color(0, 0.6881069, 0.8455512, 1)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+corner_detail = 6
 
 [node name="Mainscene" type="Control" unique_id=1363254444]
 layout_mode = 3
@@ -11,16 +65,17 @@ script = ExtResource("1_hm37i")
 layout_mode = 0
 offset_right = 1206.0
 offset_bottom = 720.0
-color = Color(0.52906674, 0.5290667, 0.5290667, 1)
+color = Color(0.24840015, 0.24840021, 0.24840006, 1)
 
 [node name="Label" type="Label" parent="." unique_id=783971292]
 layout_mode = 0
-offset_left = 330.0
 offset_top = 205.0
-offset_right = 892.0
+offset_right = 1205.0
 offset_bottom = 293.0
+theme_override_fonts/font = SubResource("FontFile_wsqjw")
 theme_override_font_sizes/font_size = 64
-text = "Rhythm fight TEST"
+text = "Rhythm Fight"
+horizontal_alignment = 1
 
 [node name="Start" type="Button" parent="." unique_id=476404498]
 layout_mode = 0
@@ -29,6 +84,22 @@ offset_top = 346.0
 offset_right = 732.0
 offset_bottom = 421.0
 theme_override_font_sizes/font_size = 48
+theme_override_styles/normal = ExtResource("2_golqe")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_4c2fu")
+theme_override_styles/hover = SubResource("StyleBoxFlat_nx3wj")
 text = "Play"
 
+[node name="Start2" type="Button" parent="." unique_id=746651844]
+layout_mode = 0
+offset_left = 479.0
+offset_top = 433.0
+offset_right = 731.0
+offset_bottom = 508.0
+theme_override_font_sizes/font_size = 48
+theme_override_styles/normal = ExtResource("2_golqe")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_nshjd")
+theme_override_styles/hover = SubResource("StyleBoxFlat_mo382")
+text = "Controls"
+
 [connection signal="pressed" from="Start" to="." method="_on_start_pressed"]
+[connection signal="pressed" from="Start2" to="." method="_on_start_2_pressed"]

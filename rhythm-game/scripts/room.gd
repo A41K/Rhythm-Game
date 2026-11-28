@@ -5,10 +5,10 @@ const ROWS: int = 7
 const TILE: float = 80.0
 const ROOM_RECT: Rect2 = Rect2(56, 44, 1040, 560) 
 const ENGAGE_RANGE: float = 75.0
-const ENGAGE_COOLDOWN: float = 1.2 
-const SYNC_PHYSICS_TO_REFRESH: bool = true  
+const ENGAGE_COOLDOWN: float = 1.2
+const SYNC_PHYSICS_TO_REFRESH: bool = true 
 const DAMAGE_TO_ENEMY: Dictionary = {"Perfect": 6.0, "Good": 4.0, "Bad": 2.0}
-const MISS_DAMAGE_TO_PLAYER: float = 5.0
+const MISS_DAMAGE_TO_PLAYER: float = 15.0
 const PIXEL_ART: bool = true
 const DOOR_DEPTH: float = 40.0 
 const DOOR_ENTRY_OFFSET: float = 100.0 
@@ -328,14 +328,14 @@ func _make_enemy(def_in: Variant, type_key: String) -> Enemy:
 			enemy.sprite_path = sprite_file
 		else:
 			push_warning("Room '%s': enemy sprite '%s' not found, keeping the default." % [room_path, sprite_file])
-	if def.has("color"):  
+	if def.has("color"): 
 		enemy.color = Color(str(def["color"]))
 	if def.has("chart"):  
 		enemy.chart_path = str(def["chart"])
 		enemy.random_chart = false
-	if def.has("charts"):
+	if def.has("charts"):  
 		enemy.chart_pool.assign(def["charts"])
-	if def.has("chart_dir"): 
+	if def.has("chart_dir"):
 		enemy.chart_dir = str(def["chart_dir"])
 	if def.has("song"):
 		enemy.song_path = str(def["song"])
@@ -441,9 +441,7 @@ func _process(delta: float) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_R:
-		floor_map = {} 
-		Conductor.stop()
-		get_tree().reload_current_scene()
+		_restart_run()
 
 
 func _start_fight(e: Enemy) -> void:
@@ -505,6 +503,74 @@ func _on_enemy_died(e: Enemy) -> void:
 		banner_timer = 2.0
 
 
+func _restart_run() -> void:
+	floor_map = {}
+	Conductor.stop()
+	get_tree().reload_current_scene()
+
+
+func _show_death_screen() -> void:
+	var layer: CanvasLayer = CanvasLayer.new()
+	layer.layer = 50
+	add_child(layer)
+	var root: Control = Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	layer.add_child(root)
+
+	var dim: ColorRect = ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.75)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(dim)
+
+	var center: CenterContainer = CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(center)
+	var box: VBoxContainer = VBoxContainer.new()
+	box.add_theme_constant_override("separation", 14)
+	center.add_child(box)
+
+	var title: Label = Label.new()
+	title.text = "YOU DIED"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 72)
+	title.add_theme_color_override("font_color", Color("e05a6a"))
+	title.add_theme_color_override("font_outline_color", Color.BLACK)
+	title.add_theme_constant_override("outline_size", 10)
+	box.add_child(title)
+
+	var sub: Label = Label.new()
+	sub.text = "Rooms cleared: %d" % cleared_rooms.size()
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_size_override("font_size", 24)
+	box.add_child(sub)
+
+	var button: Button = Button.new()
+	button.text = "Restart"
+	button.custom_minimum_size = Vector2(200, 48)
+	button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	button.add_theme_font_size_override("font_size", 22)
+	button.disabled = true
+	button.pressed.connect(_restart_run)
+	box.add_child(button)
+
+	var hint: Label = Label.new()
+	hint.text = "or press R"
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.add_theme_font_size_override("font_size", 14)
+	hint.modulate = Color(1, 1, 1, 0.6)
+	box.add_child(hint)
+
+	root.modulate.a = 0.0
+	var tween: Tween = create_tween()
+	tween.tween_property(root, "modulate:a", 1.0, 0.6)
+	tween.tween_interval(0.5)
+	tween.tween_callback(func() -> void:
+		button.disabled = false
+		button.grab_focus())
+
+
 func _on_player_died() -> void:
 	fighting = false
 	battle.stop()
@@ -512,7 +578,8 @@ func _on_player_died() -> void:
 		e.engaged = false
 		e.target = null
 	active_enemy = null
-	state_text = "YOU DIED  -  press R to reset"
+	state_text = "dead"
+	_show_death_screen()
 
 func _draw() -> void:
 	var font: Font = ThemeDB.fallback_font
@@ -550,9 +617,7 @@ func _draw() -> void:
 		var a: float = clampf(float(p["life"]) / 0.8, 0.0, 1.0)
 		draw_string(font, p["pos"], p["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(p["color"], a))
 
-	if state_text != "":
-		draw_string(font, Vector2(0, 330), state_text, HORIZONTAL_ALIGNMENT_CENTER, 760, 32)
-	elif banner_timer > 0.0:
+	if state_text == "" and banner_timer > 0.0:
 		var fade: float = clampf(banner_timer, 0.0, 1.0)
 		var banner_pos: Vector2 = Vector2(ROOM_RECT.position.x, BANNER_Y)
 		draw_string_outline(font, banner_pos, banner_text, HORIZONTAL_ALIGNMENT_CENTER, ROOM_RECT.size.x, BANNER_SIZE, 8, Color(0, 0, 0, fade))

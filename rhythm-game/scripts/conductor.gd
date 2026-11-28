@@ -6,7 +6,7 @@ signal measure(measure_number: int)
 signal count_in_beat(beats_left: int)
 
 @export_file("*.ogg", "*.wav", "*.mp3") var metronome_path: String = "res://misc_audio/metronome.mp3"
-@export var metronome_volume_db: float = 0.0
+@export var metronome_volume_db: float = -12.0
 @export var metronome_in_song: bool = false
 
 var bpm: float = 120.0

@@ -5,9 +5,12 @@
 	".#.........#.",
 	"...a.........",
 	".............",
-	".......a.....",
+	".......b.....",
 	".#.........#.",
     "............."
   ],
-  "enemies": { "a": {} }
+  "enemies": {
+	"a": { "sprite": "res://assets/rightcircle.png" },
+	"b": { "sprite": "res://assets/downtriangle.png" }
+  }
 }
