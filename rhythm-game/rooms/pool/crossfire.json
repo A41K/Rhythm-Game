@@ -1,0 +1,29 @@
+{
+    "name": "Crossfire",
+    "layout": [
+        ".............",
+        "..#.......#..",
+        ".............",
+        "...a.....b...",
+        "..#.......#..",
+        "............."
+    ],
+    "enemies": {
+        "a": {
+            "sprite": "res//assets/rightcircle.png",
+            "props": {
+                "max_hp": 90,
+                "chase_speed": 48,
+                "aggro_radius": 300
+            }
+        },
+        "b": {
+            "sprite": "res//assets/downtriangle.png",
+            "props": {
+                "max_hp": 110,
+                "chase_speed": 58,
+                "aggro_radius": 320
+            }
+        }
+    }
+}

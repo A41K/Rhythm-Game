@@ -38,6 +38,7 @@ const DEFAULT_ROOM: Dictionary = {
 @export_file("*.json") var start_room: String = "res://rooms/start.json"
 @export_dir var pool_dir: String = "res://rooms/pool"
 @export var rooms_per_floor: int = 8
+@export_dir var boss_dir: String = "res://rooms/boss"
 
 var path_to: Callable = Callable()
 var random_point: Callable = Callable()
@@ -48,6 +49,11 @@ static var visited_rooms: Dictionary = {}
 static var current_cell: Vector2i = Vector2i.ZERO
 static var entered_from: String = ""  
 static var saved_hp: float = -1.0
+static var saved_max_hp: float = -1.0  
+static var boss_cell: Vector2i = Vector2i(9999, 9999)
+static var last_boss: String = ""
+static var floor_number: int = 1
+static var perk_damage_mult: float = 1.0  
 
 const Player = preload("res://scripts/player.gd")
 var player: Player
@@ -57,6 +63,8 @@ var active_enemy: Enemy = null
 var fighting: bool = false
 var engage_cooldown: float = 0.0
 var room_cleared: bool = false
+var is_boss_room: bool = false
+var last_reward_text: String = ""
 var leaving: bool = false
 var state_text: String = ""
 var banner_text: String = ""
@@ -90,6 +98,7 @@ func _ready() -> void:
 	if floor_map.is_empty():
 		_generate_floor()
 	room_path = floor_map[current_cell]
+	is_boss_room = current_cell == boss_cell
 	visited_rooms[current_cell] = true
 	room_data = _load_room(room_path)
 	doors.clear()
@@ -105,6 +114,12 @@ func _ready() -> void:
 	_build_rocks()
 	_spawn_player()
 	_spawn_enemies()
+	if is_boss_room and not room_cleared:
+		for e in enemies:
+			if e is Boss:
+				banner_text = (e as Boss).intro_text()
+				banner_timer = 3.0
+				engage_cooldown = 2.5  
 
 	var layer: CanvasLayer = CanvasLayer.new()
 	add_child(layer)
@@ -114,6 +129,7 @@ func _ready() -> void:
 		battle.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	battle.note_judged.connect(_on_note_judged)
 	battle.qte_succeeded.connect(_on_qte_succeeded)
+	battle.death_note_hit.connect(_on_death_note_hit)
 	battle.chart_finished.connect(_on_chart_finished)
 	player.died.connect(_on_player_died)
 
@@ -131,18 +147,69 @@ func _scan_pool() -> Array:
 	return out
 
 
+func _scan_json(dir_path: String) -> Array:
+	var out: Array = []
+	var dir: DirAccess = DirAccess.open(dir_path)
+	if dir != null:
+		for f in dir.get_files():
+			if f.ends_with(".json"):
+				out.append(dir_path.path_join(f))
+	out.sort()
+	return out
+
+func _add_boss_room() -> void:
+	boss_cell = Vector2i(9999, 9999)
+	var templates: Array = _scan_json(boss_dir)
+	if templates.is_empty():
+		push_warning("No boss rooms found in '%s', this floor has no boss." % boss_dir)
+		return
+	var dist: Dictionary = _distances()
+	var cands: Array = []
+	var max_d: int = 0
+	for cell: Vector2i in floor_map:
+		for side: String in DIRS:
+			var n: Vector2i = cell + (DIRS[side] as Vector2i)
+			if floor_map.has(n) or _neighbor_count(n) != 1:
+				continue 
+			var d: int = dist[cell]
+			cands.append([n, d])
+			max_d = maxi(max_d, d)
+	if cands.is_empty():
+		return
+	var far: Array = cands.filter(func(c: Array) -> bool: return int(c[1]) >= max_d - 1)
+	boss_cell = (far.pick_random() as Array)[0]
+	var choices: Array = templates.duplicate()
+	if choices.size() > 1:
+		choices.erase(last_boss)
+	last_boss = str(choices.pick_random())
+	floor_map[boss_cell] = last_boss
+
+
+func _distances() -> Dictionary:
+	var dist: Dictionary = {Vector2i.ZERO: 0}
+	var queue: Array = [Vector2i.ZERO]
+	while not queue.is_empty():
+		var c: Vector2i = queue.pop_front()
+		for side: String in DIRS:
+			var n: Vector2i = c + (DIRS[side] as Vector2i)
+			if floor_map.has(n) and not dist.has(n):
+				dist[n] = int(dist[c]) + 1
+				queue.append(n)
+	return dist
+
+
 func _generate_floor() -> void:
 	floor_map = {}
 	cleared_rooms = {}
 	visited_rooms = {}
 	current_cell = Vector2i.ZERO
 	entered_from = ""
-	saved_hp = -1.0
 	floor_map[Vector2i.ZERO] = start_room
 	var pool: Array = _scan_pool()
 	var bag: Array = []
 	var tries: int = 0
-	while floor_map.size() < rooms_per_floor and tries < 1000:
+	var target_rooms: int = mini(rooms_per_floor + floor_number - 1, 16)
+	while floor_map.size() < target_rooms and tries < 1000:
 		tries += 1
 		var from: Vector2i = floor_map.keys().pick_random()
 		var cell: Vector2i = from + (DIRS.values().pick_random() as Vector2i)
@@ -152,6 +219,7 @@ func _generate_floor() -> void:
 			bag = pool.duplicate()  
 			bag.shuffle()
 		floor_map[cell] = bag.pop_back()
+	_add_boss_room()
 
 
 func _neighbor_count(cell: Vector2i) -> int:
@@ -241,6 +309,8 @@ func _parse_layout() -> void:
 
 
 func _is_door_approach(cell: Vector2i) -> bool:
+	if is_boss_room and cell == Vector2i(COLS / 2, ROWS / 2):
+		return true
 	if cell.x == COLS / 2 and (cell.y <= 1 or cell.y >= ROWS - 2):
 		return true
 	return cell.y == ROWS / 2 and (cell.x <= 1 or cell.x >= COLS - 2)
@@ -279,6 +349,9 @@ func _spawn_player() -> void:
 	player.z_index = 100
 	player.queue_redraw()
 
+	if saved_max_hp > 0.0:
+		player.max_hp = saved_max_hp
+		player.hp = player.max_hp
 	if saved_hp > 0.0:
 		player.hp = minf(saved_hp, player.max_hp)
 
@@ -286,20 +359,26 @@ func _spawn_player() -> void:
 func _spawn_enemies() -> void:
 	if room_cleared:
 		return
-	var defs: Dictionary = room_data.get("enemies", {})
 	for s in spawns:
-		var type_key: String = s["type"]
-		var enemy: Enemy = _make_enemy(defs.get(type_key, {}), type_key)
-		enemy.position = _cell_center(s["cell"])
-		enemy.target = player
-		enemy.path_to = _nav_path
-		enemy.random_point = _nav_random_point
-		add_child(enemy)
-		enemy.died.connect(_on_enemy_died.bind(enemy))
-		enemies.append(enemy)
+		_spawn_enemy(s["type"], _cell_center(s["cell"]))
 	if enemies.is_empty():
 		room_cleared = true
 		cleared_rooms[current_cell] = true
+
+
+func _spawn_enemy(type_key: String, pos: Vector2) -> Enemy:
+	var defs: Dictionary = room_data.get("enemies", {})
+	var enemy: Enemy = _make_enemy(defs.get(type_key, {}), type_key)
+	enemy.position = pos
+	enemy.target = player
+	enemy.path_to = _nav_path
+	enemy.random_point = _nav_random_point
+	add_child(enemy)
+	enemy.died.connect(_on_enemy_died.bind(enemy))
+	if enemy is Boss:
+		(enemy as Boss).phase_changed.connect(_on_boss_phase.bind(enemy))
+	enemies.append(enemy)
+	return enemy
 
 
 func _make_enemy(def_in: Variant, type_key: String) -> Enemy:
@@ -320,7 +399,7 @@ func _make_enemy(def_in: Variant, type_key: String) -> Enemy:
 		if enemy == null:
 			push_warning("Room '%s': enemy scene '%s' missing or not an Enemy, using a plain Enemy." % [room_path, scene_path])
 	if enemy == null:
-		enemy = Enemy.new()
+		enemy = Boss.new() if def.has("boss") else Enemy.new()
 
 	if def.has("sprite"):  
 		var sprite_file: String = str(def["sprite"])
@@ -339,6 +418,22 @@ func _make_enemy(def_in: Variant, type_key: String) -> Enemy:
 		enemy.chart_dir = str(def["chart_dir"])
 	if def.has("song"):
 		enemy.song_path = str(def["song"])
+	if def.has("events"):
+		enemy.chart_events = def["events"]
+	if def.has("death_note_chance"):
+		enemy.death_note_chance = float(def["death_note_chance"])
+	if def.has("boss"):
+		var boss: Boss = enemy as Boss
+		if boss == null:
+			push_warning("Room '%s': enemy type '%s' has a boss block but is not a Boss." % [room_path, type_key])
+		else:
+			var boss_def: Dictionary = def["boss"]
+			for key: String in boss_def:
+				var prop: String = "boss_name" if key == "name" else key
+				if prop in boss:
+					boss.set(prop, boss_def[key])
+				else:
+					push_warning("Room '%s': boss has no setting '%s'." % [room_path, key])
 	var props: Dictionary = def.get("props", {})
 	for prop: String in props:
 		if prop in enemy:
@@ -425,6 +520,9 @@ func _physics_process(delta: float) -> void:
 			_start_fight(nearest)
 			return
 	else:
+		if is_boss_room and player.position.distance_to(ROOM_RECT.get_center()) < 34.0:
+			_next_floor()
+			return
 		for side: String in doors:
 			if _door_rect(side).has_point(player.position):
 				_use_door(side)
@@ -453,24 +551,47 @@ func _start_fight(e: Enemy) -> void:
 	for other in enemies:
 		if other != e:
 			other.hold = true 
-	battle.start_chart(e.pick_chart(), e.song_path)
+	battle.start_chart(e.pick_chart(), e.song_path, true, e.battle_options())
 
 
 func _on_note_judged(judgment: String, _lane: int) -> void:
 	if not fighting or active_enemy == null:
 		return
+	var boss: Boss = active_enemy as Boss
 	if judgment == "Miss":
 		var ppos: Vector2 = player.global_position
-		_popup("-%d" % int(MISS_DAMAGE_TO_PLAYER), ppos + Vector2(0, -30), Color("f9393f"))
+		var miss_dmg: float = MISS_DAMAGE_TO_PLAYER
+		if boss != null:
+			miss_dmg = boss.damage_to_player(miss_dmg)
+			var healed: float = boss.on_player_miss()
+			if healed > 0.0:
+				_popup("+%d" % int(healed), boss.global_position + Vector2(-10, -70), Color("b8458e"))
+		_popup("-%d" % int(miss_dmg), ppos + Vector2(0, -30), Color("f9393f"))
 		active_enemy.attack_toward(ppos)
-		player.take_hit(MISS_DAMAGE_TO_PLAYER)
+		player.take_hit(miss_dmg)
 	else:
-		var dmg: float = DAMAGE_TO_ENEMY[judgment]
+		var dmg: float = DAMAGE_TO_ENEMY[judgment] * perk_damage_mult
+		if boss != null:
+			dmg = boss.damage_taken(dmg, judgment)
 		var epos: Vector2 = active_enemy.global_position
 		var col: Color = Color("fff176") if judgment == "Perfect" else Color.WHITE
-		_popup("%s %d" % [judgment, int(dmg)], epos + Vector2(-24, -50), col)
+		if dmg <= 0.0:
+			_popup("BLOCKED", epos + Vector2(-30, -50), Color(1, 1, 1, 0.6))
+		else:
+			_popup("%s %d" % [judgment, int(dmg)], epos + Vector2(-24, -50), col)
 		player.attack_toward(epos)
-		active_enemy.take_hit(dmg)
+		if dmg > 0.0:
+			active_enemy.take_hit(dmg)
+
+
+func _on_death_note_hit(_lane: int, damage: float) -> void:
+	if not fighting or active_enemy == null:
+		return
+	var ppos: Vector2 = player.global_position
+	var dmg: float = damage if damage >= 0.0 else player.max_hp
+	_popup("DEATH NOTE", ppos + Vector2(-40, -30), Color("ff2a3a"))
+	active_enemy.attack_toward(ppos)
+	player.take_hit(dmg)
 
 
 func _on_qte_succeeded(amount: float) -> void:
@@ -482,7 +603,7 @@ func _on_qte_succeeded(amount: float) -> void:
 
 func _on_chart_finished() -> void:
 	if fighting and active_enemy != null:
-		battle.start_chart(active_enemy.pick_chart(), active_enemy.song_path, false)
+		battle.start_chart(active_enemy.pick_chart(), active_enemy.song_path, false, active_enemy.battle_options())
 
 
 func _on_enemy_died(e: Enemy) -> void:
@@ -495,16 +616,83 @@ func _on_enemy_died(e: Enemy) -> void:
 		engage_cooldown = ENGAGE_COOLDOWN
 		for other in enemies:
 			other.hold = false
+	var boss: Boss = e as Boss
+	if boss != null:
+		_grant_reward(boss)
 	e.queue_free()
 	if enemies.is_empty():
 		room_cleared = true
 		cleared_rooms[current_cell] = true
 		banner_text = "ROOM CLEARED"
-		banner_timer = 2.0
+		if is_boss_room:
+			banner_text = "FLOOR CLEARED"
+			if last_reward_text != "":
+				banner_text += "  -  " + last_reward_text
+		banner_timer = 2.5
+
+
+func _grant_reward(boss: Boss) -> void:
+	var r: Dictionary = boss.reward
+	var amount: float = float(r.get("amount", 0.0))
+	var text: String = ""
+	match str(r.get("type", "")):
+		"max_hp":
+			player.max_hp += amount
+			player.hp += amount
+			saved_max_hp = player.max_hp
+			text = "+%d MAX HP" % int(amount)
+		"damage":
+			perk_damage_mult += amount
+			text = "+%d%% DAMAGE" % int(round(amount * 100.0))
+		"heal":
+			player.heal(player.max_hp)
+			text = "FULL HEAL"
+	last_reward_text = text
+	banner_text = "%s DEFEATED" % boss.boss_name.to_upper()
+	if text != "":
+		banner_text += "  -  " + text
+		_popup(text, player.global_position + Vector2(-30, -60), Color("6bbf35"))
+	banner_timer = 2.5
+
+
+func _on_boss_phase(_phase: int, boss: Boss) -> void:
+	banner_text = boss.phase_message()
+	banner_timer = 2.0
+	_spawn_minions(boss)
+	if fighting and active_enemy == boss:
+		battle.start_chart.call_deferred(boss.pick_chart(), boss.song_path, false, boss.battle_options())
+
+
+func _spawn_minions(boss: Boss) -> void:
+	if boss.minion_type == "":
+		return
+	for i in boss.minions_per_phase:
+		var pos: Vector2 = boss.global_position
+		for attempt in 12:
+			var p: Vector2 = _nav_random_point(boss.global_position, 260.0)
+			if p.distance_to(player.global_position) > 160.0:
+				pos = p
+				break
+		var minion: Enemy = _spawn_enemy(boss.minion_type, pos)
+		minion.hold = fighting
+
+
+func _next_floor() -> void:
+	leaving = true
+	saved_hp = player.hp
+	floor_number += 1
+	floor_map = {}
+	Conductor.stop()
+	get_tree().reload_current_scene.call_deferred()
 
 
 func _restart_run() -> void:
 	floor_map = {}
+	floor_number = 1
+	perk_damage_mult = 1.0
+	saved_hp = -1.0
+	saved_max_hp = -1.0
+	last_boss = ""
 	Conductor.stop()
 	get_tree().reload_current_scene()
 
@@ -541,7 +729,7 @@ func _show_death_screen() -> void:
 	box.add_child(title)
 
 	var sub: Label = Label.new()
-	sub.text = "Rooms cleared: %d" % cleared_rooms.size()
+	sub.text = "Floor %d  -  Rooms cleared: %d" % [floor_number, cleared_rooms.size()]
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_font_size_override("font_size", 24)
 	box.add_child(sub)
@@ -606,12 +794,14 @@ func _draw() -> void:
 		else:
 			draw_rect(rect.grow(-4.0), Color("4a4d63"))
 			draw_rect(rect.grow(-4.0), Color("1d1e29"), false, 3.0)
+	_draw_portal(font)
 	draw_rect(Rect2(40, 12, 200, 16), Color(0, 0, 0, 0.5))
 	draw_rect(Rect2(40, 12, 200.0 * clampf(player.hp / player.max_hp, 0.0, 1.0), 16), Color("4fc3f7"))
 	draw_string(font, Vector2(248, 26), "HP %d" % int(player.hp), HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
-	draw_string(font, Vector2(330, 26), "%s   (%d left)" % [str(room_data.get("name", "")), enemies.size()], HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
+	draw_string(font, Vector2(330, 26), "Floor %d  -  %s   (%d left)" % [floor_number, str(room_data.get("name", "")), enemies.size()], HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
 
 	_draw_minimap()
+	_draw_boss_bar(font)
 
 	for p in popups:
 		var a: float = clampf(float(p["life"]) / 0.8, 0.0, 1.0)
@@ -640,6 +830,8 @@ func _draw_minimap() -> void:
 		var col: Color = Color(1, 1, 1, 0.18)
 		if seen:
 			col = Color("8a3b3b") if not cleared_rooms.has(cell) else Color("9aa3c7")
+		if cell == boss_cell:
+			col = Color("b8458e") if seen else Color(0.72, 0.27, 0.56, 0.5)
 		draw_rect(rect, col)
 		if cell == current_cell:
 			draw_rect(rect.grow(2.0), Color.WHITE, false, 2.0)
@@ -656,15 +848,43 @@ func _draw_door(side: String) -> void:
 			angle = PI
 		"left":
 			angle = -PI * 0.5
+	var to_boss: bool = (current_cell + (DIRS[side] as Vector2i)) == boss_cell
 	var size: Vector2 = Vector2(TILE, 48.0)
 	var local: Rect2 = Rect2(-size * 0.5, size)
 	draw_set_transform(rect.get_center() + _outward(side) * 12.0, angle, Vector2.ONE)
 	if tex != null:
-		draw_texture_rect(tex, local, false)
+		draw_texture_rect(tex, local, false, Color(1.0, 0.55, 0.7) if to_boss else Color.WHITE)
 	else:
-		draw_rect(local, Color("3fae5a") if room_cleared else Color("8a3b3b"))
+		draw_rect(local, Color("b8458e") if to_boss else (Color("3fae5a") if room_cleared else Color("8a3b3b")))
 		draw_rect(local, Color("1d1e29"), false, 3.0)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _draw_boss_bar(font: Font) -> void:
+	for e in enemies:
+		var boss: Boss = e as Boss
+		if boss == null:
+			continue
+		var bar: Rect2 = Rect2(ROOM_RECT.get_center().x - 200.0, 622.0, 400.0, 12.0)
+		draw_string(font, Vector2(bar.position.x, 616.0), boss.boss_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
+		draw_rect(bar, Color(0, 0, 0, 0.6))
+		draw_rect(Rect2(bar.position, Vector2(bar.size.x * clampf(boss.hp / boss.max_hp, 0.0, 1.0), bar.size.y)), Color("e05a6a"))
+		for t in boss.phase_thresholds:
+			var x: float = bar.position.x + bar.size.x * float(t)
+			draw_line(Vector2(x, bar.position.y - 2.0), Vector2(x, bar.end.y + 2.0), Color(1, 1, 1, 0.8), 2.0)
+		draw_rect(bar, Color(1, 1, 1, 0.5), false, 1.0)
+		return
+
+
+func _draw_portal(font: Font) -> void:
+	if not (is_boss_room and room_cleared):
+		return
+	var c: Vector2 = ROOM_RECT.get_center()
+	var t: float = Time.get_ticks_msec() * 0.003
+	draw_circle(c, 30.0, Color(0.12, 0.04, 0.25))
+	for i in 3:
+		draw_arc(c, 32.0 - i * 9.0 + sin(t + i) * 3.0, 0.0, TAU, 40, Color(0.65, 0.45, 1.0, 0.95 - i * 0.25), 4.0)
+	draw_string(font, c + Vector2(-60.0, 58.0), "NEXT FLOOR", HORIZONTAL_ALIGNMENT_CENTER, 120.0, 16)
 
 
 func _popup(text: String, pos: Vector2, color: Color) -> void:

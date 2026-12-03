@@ -10,6 +10,8 @@ signal died
 @export_dir var chart_dir: String = "res://charts"  
 @export var chart_pool: Array[String] = [] 
 @export_file("*.png", "*.webp", "*.jpg") var sprite_path: String = "res://assets/downcircle.png"
+@export var chart_events: Array = []
+@export_range(0.0, 1.0) var death_note_chance: float = 0.0
 @export var chase_speed: float = 70.0
 @export var wander_speed: float = 35.0
 @export var aggro_radius: float = 260.0
@@ -78,6 +80,10 @@ func pick_chart() -> String:
 		choices.erase(_last_chart)
 	_last_chart = choices.pick_random()
 	return _last_chart
+
+
+func battle_options() -> Dictionary:
+	return {"events": chart_events, "death_note_chance": death_note_chance}
 
 
 static func _charts_in_dir(dir_path: String) -> Array[String]:

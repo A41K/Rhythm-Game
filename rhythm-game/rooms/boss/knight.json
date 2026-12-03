@@ -1,0 +1,38 @@
+{
+  "name": "Boss: The Iron Knight",
+  "layout": [
+	".............",
+	"...#.....#...",
+	"...#.....#...",
+	".......b.....",
+	"...#.....#...",
+	"...#.....#...",
+    "............."
+  ],
+  "enemies": {
+	"b": {
+	  "boss": {
+		"name": "The Iron Knight",
+		"gimmick": "armor",
+		"reward": {
+		  "type": "damage",
+		  "amount": 0.25
+		},
+		"phase_thresholds": [
+		  0.66,
+		  0.33
+		],
+		"phase_chart_dirs": [
+		  "res://boss_charts/armor/phase2",
+          "res://boss_charts/armor/phase3"
+		]
+	  },
+	  "color": "#9aa3c7",
+	  "chart_dir": "res://boss_charts/armor/phase1",
+	  "death_note_chance": 0,
+	  "props": {
+		"max_hp": 250
+	  }
+	}
+  }
+}

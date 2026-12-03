@@ -1,0 +1,38 @@
+{
+  "name": "Boss: The Leech",
+  "layout": [
+	".............",
+	"..##.....##..",
+	".............",
+	".......b.....",
+	".............",
+	"..##.....##..",
+    "............."
+  ],
+  "enemies": {
+	"b": {
+	  "boss": {
+		"name": "The Leech",
+		"gimmick": "leech",
+		"leech_heal": 4,
+		"reward": {
+		  "type": "heal"
+		},
+		"phase_thresholds": [
+		  0.66,
+		  0.33
+		],
+		"phase_chart_dirs": [
+		  "res://boss_charts/leech/phase2",
+          "res://boss_charts/leech/phase3"
+		]
+	  },
+	  "color": "#8e44ad",
+	  "chart_dir": "res://boss_charts/leech/phase1",
+	  "death_note_chance": 0,
+	  "props": {
+		"max_hp": 280
+	  }
+	}
+  }
+}

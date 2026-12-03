@@ -1,0 +1,47 @@
+{
+  "name": "Boss: The Summoner",
+  "layout": [
+	".............",
+	".............",
+	"...#.....#...",
+	".......b.....",
+	"...#.....#...",
+	".............",
+    "............."
+  ],
+  "enemies": {
+	"b": {
+	  "boss": {
+		"name": "The Summoner",
+		"gimmick": "none",
+		"minion_type": "m",
+		"minions_per_phase": 2,
+		"reward": {
+		  "type": "max_hp",
+		  "amount": 20
+		},
+		"phase_thresholds": [
+		  0.66,
+		  0.33
+		],
+		"phase_chart_dirs": [
+		  "res://boss_charts/summoner/phase2",
+          "res://boss_charts/summoner/phase3"
+		]
+	  },
+	  "color": "#3fae5a",
+	  "chart_dir": "res://boss_charts/summoner/phase1",
+	  "death_note_chance": 0,
+	  "props": {
+		"max_hp": 260
+	  }
+	},
+	"m": {
+	  "color": "#7fd694",
+	  "chart_dir": "res://charts/normal",
+	  "props": {
+		"max_hp": 40
+	  }
+	}
+  }
+}

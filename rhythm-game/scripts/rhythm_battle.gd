@@ -4,6 +4,7 @@ extends Node2D
 signal note_judged(judgment: String, lane: int)  # "Perfect", "Good", "Bad", "Miss"
 signal chart_finished
 signal qte_succeeded(heal_amount: float)
+signal death_note_hit(lane: int, damage: float)
 
 const LANES: int = 4
 const LANE_WIDTH: float = 90.0
@@ -21,6 +22,13 @@ const JUDGE_TIME: float = 0.6
 const JUDGE_SIZE: float = 200.0
 const COUNT_IN_BEATS: int = 4
 
+const DEATH_NOTE_DAMAGE: float = -1.0  
+const DEATH_NOTE_TEXTURE: String = "res://assets/ui/death_note.png"  
+const TOP_HIT_Y: float = 110.0  
+const SLIDE_TIME: float = 0.2 
+const CUE_LEAD: float = 0.35
+const CUE_TIME: float = 1.2
+
 const HIT_SOUND_PATHS: Array = [
 	"res://misc_audio/click.mp3",
 ]
@@ -33,9 +41,10 @@ const QTE_HEAL: float = 10.0
 @export var perfect_window: float = 0.045  # seconds, +/-
 @export var good_window: float = 0.090
 @export var bad_window: float = 0.135
+@export var death_hit_window: float = 0.075
 @export var hit_volume_db: float = -12.0
 
-enum State { PENDING, HIT, MISSED }
+enum State { PENDING, HIT, MISSED, PASSED }
 
 var notes: Array[Dictionary] = []
 var active: bool = false
@@ -57,6 +66,18 @@ var qte_result: String = ""
 var qte_result_ok: bool = false
 var qte_result_timer: float = 0.0
 
+var remap_events: Array[Dictionary] = []  
+var receptor_kfs: Array[Dictionary] = [] 
+var flip_kfs: Array[Dictionary] = []  
+var waves: Array[Dictionary] = [] 
+var cues: Array[Dictionary] = []
+var cue_index: int = 0
+var cue_text: String = ""
+var cue_color: Color = Color.WHITE
+var cue_timer: float = 0.0
+var death_flash: float = 0.0
+var death_tex: Texture2D = null
+
 
 func _ready() -> void:
 	_setup_input_map()
@@ -72,6 +93,8 @@ func _ready() -> void:
 	add_child(hit_player)
 	note_tex = _load_lane_textures("note")
 	receptor_tex = _load_lane_textures("receptor")
+	if ResourceLoader.exists(DEATH_NOTE_TEXTURE):
+		death_tex = load(DEATH_NOTE_TEXTURE)
 	for key: String in JUDGE_TEXTURES:
 		var path: String = JUDGE_TEXTURES[key]
 		if ResourceLoader.exists(path):
@@ -83,8 +106,9 @@ func _on_beat(_beat_number: int) -> void:
 	beat_pulse = 1.0
 
 
-func start_chart(chart_path: String, song_path: String = "", reset_stats: bool = true) -> void:
+func start_chart(chart_path: String, song_path: String = "", reset_stats: bool = true, options: Dictionary = {}) -> void:
 	notes.clear()
+	_clear_events()
 	finished = false
 	qte_active = false
 	if reset_stats:
@@ -97,12 +121,25 @@ func start_chart(chart_path: String, song_path: String = "", reset_stats: bool =
 	var offset: float = float(chart.get("offset", 0.0))
 	var spb: float = 60.0 / bpm
 	for n in chart.get("notes", []):
+		var kind: String = str(n.get("type", "normal"))
+		var lane: int = clampi(int(n["lane"]), 0, LANES - 1)
 		notes.append({
 			"time": float(n["beat"]) * spb,
-			"lane": int(n["lane"]),
+			"lane": lane,  
+			"base_lane": lane,  
+			"type": kind, 
+			"damage": float(n.get("damage", DEATH_NOTE_DAMAGE)),
+			"shifts": [],
 			"state": State.PENDING,
 		})
 	notes.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["time"] < b["time"])
+	_inject_death_notes(float(options.get("death_note_chance", 0.0)), spb)
+
+	var events: Array = []
+	events.append_array(chart.get("events", []))  
+	events.append_array(options.get("events", []))
+	_build_events(events, spb)
+	_apply_lane_events()
 
 	var stream: AudioStream = null
 	var song: String = song_path if song_path != "" else str(chart.get("song", ""))
@@ -116,6 +153,7 @@ func stop() -> void:
 	active = false
 	qte_active = false
 	notes.clear()
+	_clear_events()
 	Conductor.stop()
 	queue_redraw()
 
@@ -127,6 +165,13 @@ func _process(delta: float) -> void:
 	judgment_timer = maxf(0.0, judgment_timer - delta)
 	for i in LANES:
 		lane_flash[i] = maxf(0.0, lane_flash[i] - delta * 6.0)
+	death_flash = maxf(0.0, death_flash - delta * 2.5)
+	cue_timer = maxf(0.0, cue_timer - delta)
+	while cue_index < cues.size() and Conductor.song_position >= float(cues[cue_index]["time"]):
+		cue_text = str(cues[cue_index]["text"])
+		cue_color = cues[cue_index]["color"]
+		cue_timer = CUE_TIME
+		cue_index += 1
 
 	qte_result_timer = maxf(0.0, qte_result_timer - delta)
 	if Conductor.song_position > 0.0 and not finished:
@@ -137,6 +182,10 @@ func _process(delta: float) -> void:
 		var pending_left: int = 0
 		for i in notes.size():
 			if notes[i]["state"] != State.PENDING:
+				continue
+			if notes[i]["type"] == "death":
+				if t - float(notes[i]["time"]) > death_hit_window:
+					notes[i]["state"] = State.PASSED
 				continue
 			if t - float(notes[i]["time"]) > bad_window:
 				_register(i, "Miss")
@@ -205,6 +254,14 @@ func _try_hit(lane: int) -> void:
 			best_dt = dt
 	if best == -1 or best_dt > bad_window:
 		return  
+	if notes[best]["type"] == "death":
+		if best_dt > death_hit_window:
+			return
+		notes[best]["state"] = State.HIT
+		death_flash = 1.0
+		combo = 0
+		death_note_hit.emit(lane, float(notes[best]["damage"]))
+		return
 	if hit_player.stream != null:
 		hit_player.play()
 	if best_dt <= perfect_window:
@@ -240,9 +297,11 @@ func _draw() -> void:
 	var vp: Vector2 = get_viewport_rect().size
 	var panel_w: float = LANES * LANE_WIDTH
 	var left: float = vp.x - panel_w - 40.0
-	var hit_y: float = vp.y - 110.0
 	var font: Font = ThemeDB.fallback_font
 	var t: float = Conductor.song_position
+	var flip: float = _track_value(flip_kfs, t, 0.0)
+	var dir: float = lerpf(1.0, -1.0, flip) 
+	var hit_y: float = clampf(lerpf(vp.y - 110.0, TOP_HIT_Y, flip) + _receptor_offset(t), 70.0, vp.y - 70.0)
 
 	draw_rect(Rect2(left - 16.0, 0, panel_w + 32.0, vp.y), Color(0, 0, 0, 0.65))
 	draw_rect(Rect2(left - 16.0, 0, (panel_w + 32.0) * beat_pulse, 6), Color(1, 1, 1, 0.8))
@@ -265,22 +324,48 @@ func _draw() -> void:
 	for n in notes:
 		if n["state"] != State.PENDING:
 			continue
-		var y: float = hit_y - (float(n["time"]) - t) * scroll_speed
+		var y: float = hit_y - dir * (float(n["time"]) - t) * scroll_speed
 		if y < -NOTE_RADIUS or y > vp.y + NOTE_RADIUS:
 			continue
-		var lane: int = n["lane"]
-		var cx: float = left + lane * LANE_WIDTH + LANE_WIDTH * 0.5
-		if note_tex[lane] != null:
-			draw_texture_rect(note_tex[lane], Rect2(cx - NOTE_RADIUS, y - NOTE_RADIUS, NOTE_RADIUS * 2.0, NOTE_RADIUS * 2.0), false)
+		var cx: float = left + (_note_lane_pos(n, t) + 0.5) * LANE_WIDTH
+		if n["type"] == "death":
+			_draw_death_note(Vector2(cx, y))
+			continue
+		var look: int = n["base_lane"]
+		if note_tex[look] != null:
+			draw_texture_rect(note_tex[look], Rect2(cx - NOTE_RADIUS, y - NOTE_RADIUS, NOTE_RADIUS * 2.0, NOTE_RADIUS * 2.0), false)
 		else:
-			draw_circle(Vector2(cx, y), NOTE_RADIUS - 2.0, LANE_COLORS[lane])
+			draw_circle(Vector2(cx, y), NOTE_RADIUS - 2.0, LANE_COLORS[look])
 
 	draw_string(font, Vector2(left, 40), "Score %d" % score, HORIZONTAL_ALIGNMENT_LEFT, -1, 20)
 	draw_string(font, Vector2(left, 66), "Combo %d" % combo, HORIZONTAL_ALIGNMENT_LEFT, -1, 20)
 	draw_string(font, Vector2(left, vp.y - 24), "offset %+d ms  ( [ ] to adjust )" % roundi(Conductor.input_offset * 1000.0), HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
 	if judgment_timer > 0.0:
-		_draw_judgment(font, left, panel_w, hit_y)
+		_draw_judgment(font, left, panel_w, hit_y - 150.0 * dir)
+	if cue_timer > 0.0:
+		var col: Color = cue_color
+		col.a = clampf(cue_timer / 0.3, 0.0, 1.0)
+		draw_string(font, Vector2(left, vp.y * 0.42), cue_text, HORIZONTAL_ALIGNMENT_CENTER, panel_w, 28, col)
+	if death_flash > 0.0:
+		draw_rect(Rect2(0, 0, vp.x, vp.y), Color(0.8, 0.0, 0.05, 0.4 * death_flash))
 	_draw_qte(font, left)
+
+
+func _draw_death_note(c: Vector2) -> void:
+	var r: float = NOTE_RADIUS
+	if death_tex != null:
+		draw_texture_rect(death_tex, Rect2(c.x - r, c.y - r, r * 2.0, r * 2.0), false)
+		return
+	var pulse: float = 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.012)
+	draw_circle(c, r + 5.0 * pulse, Color(0.9, 0.05, 0.1, 0.25 + 0.2 * pulse))
+	draw_circle(c, r - 2.0, Color(0.07, 0.0, 0.09))
+	draw_arc(c, r - 2.0, 0.0, TAU, 32, Color(0.95, 0.1, 0.15), 3.0)
+	draw_circle(c + Vector2(0.0, -4.0), r * 0.5, Color(0.95, 0.95, 0.9))
+	draw_rect(Rect2(c.x - r * 0.27, c.y + r * 0.1, r * 0.54, r * 0.32), Color(0.95, 0.95, 0.9))
+	draw_circle(c + Vector2(-r * 0.2, -r * 0.1), r * 0.14, Color(0.07, 0.0, 0.09))
+	draw_circle(c + Vector2(r * 0.2, -r * 0.1), r * 0.14, Color(0.07, 0.0, 0.09))
+	for i in 3:
+		draw_line(Vector2(c.x - r * 0.14 + i * r * 0.14, c.y + r * 0.2), Vector2(c.x - r * 0.14 + i * r * 0.14, c.y + r * 0.42), Color(0.07, 0.0, 0.09), 1.5)
 
 
 func _draw_qte(font: Font, left: float) -> void:
@@ -311,7 +396,7 @@ func _draw_judgment(font: Font, left: float, panel_w: float, hit_y: float) -> vo
 		pop = lerpf(0.4, 1.25, age / 0.07)  
 	elif age < 0.15:
 		pop = lerpf(1.25, 1.0, (age - 0.07) / 0.08) 
-	var center: Vector2 = Vector2(left + panel_w * 0.5, hit_y - 150.0 - 12.0 * (1.0 - alpha))
+	var center: Vector2 = Vector2(left + panel_w * 0.5, hit_y - 12.0 * (1.0 - alpha))
 	if judge_tex.has(last_judgment):
 		var tex: Texture2D = judge_tex[last_judgment]
 		draw_set_transform(center, 0.0, Vector2(pop, pop))
@@ -349,3 +434,170 @@ func _load_lane_textures(prefix: String) -> Array[Texture2D]:
 
 func _setup_input_map() -> void:
 	InputConfig.setup()
+
+func _clear_events() -> void:
+	remap_events.clear()
+	receptor_kfs.clear()
+	flip_kfs.clear()
+	waves.clear()
+	cues.clear()
+	cue_index = 0
+	cue_timer = 0.0
+	death_flash = 0.0
+
+
+func _build_events(events: Array, spb: float) -> void:
+	var list: Array = events.filter(func(e: Variant) -> bool: return typeof(e) == TYPE_DICTIONARY)
+	list.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.get("beat", 0.0)) < float(b.get("beat", 0.0)))
+	var cur_map: Array[int] = [0, 1, 2, 3]
+	for ev: Dictionary in list:
+		var time: float = float(ev.get("beat", 0.0)) * spb
+		var dur: float = maxf(float(ev.get("duration", 1.0)), 0.0) * spb
+		var kind: String = str(ev.get("type", ""))
+		var text: String = ""
+		var col: Color = Color("ffd54f")
+		match kind:
+			"lane_swap":
+				var a: int = int(ev.get("a", 0))
+				var b: int = int(ev.get("b", 1))
+				if not _lane_ok(a) or not _lane_ok(b):
+					push_warning("lane_swap needs a and b between 0 and %d" % (LANES - 1))
+					continue
+				for i in LANES:
+					var l: int = cur_map[i]
+					cur_map[i] = b if l == a else (a if l == b else l)
+				remap_events.append({"time": time, "map": cur_map.duplicate()})
+				text = "LANES SWAPPED!"
+			"lane_shift":
+				var by: int = int(ev.get("by", 1))
+				for i in LANES:
+					cur_map[i] = posmod(cur_map[i] + by, LANES)
+				remap_events.append({"time": time, "map": cur_map.duplicate()})
+				text = "LANES SHIFTED!"
+			"lane_map":
+				var m: Array = ev.get("map", [])
+				var valid: bool = m.size() == LANES
+				for v: Variant in m:
+					valid = valid and _lane_ok(int(v))
+				if not valid or _has_duplicates(m):
+					push_warning("lane_map needs a map like [1,0,3,2] using every lane once")
+					continue
+				for i in LANES:
+					cur_map[i] = int(m[i])
+				remap_events.append({"time": time, "map": cur_map.duplicate()})
+				text = "LANES CHANGED!"
+			"lane_reset":
+				cur_map = [0, 1, 2, 3]
+				remap_events.append({"time": time, "map": cur_map.duplicate()})
+				text = "LANES RESET"
+				col = Color("8be9a0")
+			"receptor_y":
+				receptor_kfs.append({"time": time, "dur": dur, "to": float(ev.get("y", 0.0))})
+				text = "WATCH THE RECEPTORS!"
+			"receptor_wave":
+				var period: float = maxf(float(ev.get("period", 2.0)), 0.1) * spb
+				waves.append({
+					"start": time,
+					"end": time + float(ev.get("length", 8.0)) * spb,
+					"amp": float(ev.get("amplitude", 120.0)),
+					"period": period,
+				})
+				text = "HOLD ON!"
+			"scroll_flip":
+				flip_kfs.append({"time": time, "dur": dur, "to": 1.0 if bool(ev.get("flip", true)) else 0.0})
+				text = "FLIPPED!"
+			_:
+				push_warning("Unknown note event type '%s'" % kind)
+				continue
+		if ev.has("text"):
+			text = str(ev["text"])
+		if ev.get("cue", true) and text != "":
+			cues.append({"time": time - CUE_LEAD, "text": text, "color": col})
+	cues.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["time"] < b["time"])
+
+
+func _lane_ok(lane: int) -> bool:
+	return lane >= 0 and lane < LANES
+
+
+func _has_duplicates(arr: Array) -> bool:
+	var seen: Dictionary = {}
+	for v: Variant in arr:
+		if seen.has(int(v)):
+			return true
+		seen[int(v)] = true
+	return false
+
+func _apply_lane_events() -> void:
+	for n: Dictionary in notes:
+		var cur: int = n["base_lane"]
+		var shifts: Array = []
+		for ev: Dictionary in remap_events:
+			if float(ev["time"]) > float(n["time"]) + 0.0005:
+				break
+			var to: int = int(ev["map"][n["base_lane"]])
+			if to != cur:
+				shifts.append({"time": ev["time"], "from": cur, "to": to})
+				cur = to
+		n["lane"] = cur
+		n["shifts"] = shifts
+
+func _inject_death_notes(chance: float, spb: float) -> void:
+	if chance <= 0.0 or notes.is_empty():
+		return
+	var last: float = float(notes[notes.size() - 1]["time"])
+	var tt: float = float(notes[0]["time"]) + spb
+	while tt < last:
+		if randf() < chance:
+			var free: Array[int] = []
+			for lane in LANES:
+				var clear: bool = true
+				for n: Dictionary in notes:
+					if n["base_lane"] == lane and absf(float(n["time"]) - tt) < spb * 0.75:
+						clear = false
+						break
+				if clear:
+					free.append(lane)
+			if not free.is_empty():
+				var lane: int = free.pick_random()
+				notes.append({
+					"time": tt, "lane": lane, "base_lane": lane, "type": "death",
+					"damage": DEATH_NOTE_DAMAGE, "shifts": [], "state": State.PENDING,
+				})
+		tt += spb
+	notes.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["time"] < b["time"])
+
+func _note_lane_pos(n: Dictionary, t: float) -> float:
+	var pos: float = float(n["base_lane"])
+	for s: Dictionary in n["shifts"]:
+		if t < float(s["time"]):
+			break
+		var u: float = clampf((t - float(s["time"])) / SLIDE_TIME, 0.0, 1.0)
+		u = u * u * (3.0 - 2.0 * u)
+		pos = lerpf(float(s["from"]), float(s["to"]), u)
+	return pos
+
+func _track_value(kfs: Array[Dictionary], t: float, start: float) -> float:
+	var v: float = start
+	for kf: Dictionary in kfs:
+		if t < float(kf["time"]):
+			break
+		var dur: float = float(kf["dur"])
+		if dur <= 0.0 or t >= float(kf["time"]) + dur:
+			v = float(kf["to"])
+		else:
+			var u: float = (t - float(kf["time"])) / dur
+			u = u * u * (3.0 - 2.0 * u)
+			v = lerpf(v, float(kf["to"]), u)
+			break
+	return v
+
+
+func _receptor_offset(t: float) -> float:
+	var off: float = _track_value(receptor_kfs, t, 0.0)
+	for w: Dictionary in waves:
+		if t < float(w["start"]) or t > float(w["end"]):
+			continue
+		var env: float = minf(minf((t - float(w["start"])) / 0.4, (float(w["end"]) - t) / 0.4), 1.0)
+		off += float(w["amp"]) * env * sin(TAU * (t - float(w["start"])) / float(w["period"]))
+	return off

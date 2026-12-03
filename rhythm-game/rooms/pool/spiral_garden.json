@@ -1,0 +1,38 @@
+{
+  "name": "Spiral Garden",
+  "layout": [
+	"············.",
+	"··###········",
+	"·····##······",
+	"····a····b···",
+	"······##·····",
+	"········###··",
+	"·············"
+  ],
+  "enemies": {
+	"a": {
+	  "sprite": "res://assets/downtriangle.png",
+	  "props": {
+		"max_hp": 115,
+		"chase_speed": 55,
+		"aggro_radius": 340
+	  }
+	},
+	"b": {
+	  "sprite": "res://assets/rightcircle.png",
+	  "props": {
+		"max_hp": 175,
+		"chase_speed": 42,
+		"aggro_radius": 400
+	  }
+	},
+	"c": {
+	  "sprite": "res://assets/downtriangle.png",
+	  "props": {
+		"max_hp": 115,
+		"chase_speed": 55,
+		"aggro_radius": 340
+	  }
+	}
+  }
+}

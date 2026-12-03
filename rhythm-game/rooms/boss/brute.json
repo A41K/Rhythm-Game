@@ -1,0 +1,38 @@
+{
+  "name": "Boss: The Brute",
+  "layout": [
+	".............",
+	".#.........#.",
+	".............",
+	".......b.....",
+	".............",
+	".#.........#.",
+    "............."
+  ],
+  "enemies": {
+	"b": {
+	  "boss": {
+		"name": "The Brute",
+		"gimmick": "enrage",
+		"reward": {
+		  "type": "max_hp",
+		  "amount": 25
+		},
+		"phase_thresholds": [
+		  0.66,
+		  0.33
+		],
+		"phase_chart_dirs": [
+		  "res://boss_charts/enrage/phase2",
+          "res://boss_charts/enrage/phase3"
+		]
+	  },
+	  "color": "#e05a6a",
+	  "chart_dir": "res://boss_charts/enrage/phase1",
+	  "death_note_chance": 0,
+	  "props": {
+		"max_hp": 300
+	  }
+	}
+  }
+}
