@@ -8,4 +8,4 @@ func _on_start_2_pressed() -> void:
 
 
 func _on_settings_pressed() -> void:
-	pass
+	SettingsMenu.open(self)

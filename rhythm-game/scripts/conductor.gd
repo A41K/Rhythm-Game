@@ -37,12 +37,14 @@ const LAYER_GAIN_DB: float = 2.0
 var floor_running: bool = false  
 var _layers: Array[AudioStreamPlayer] = []  
 var _layer_levels: Array[float] = []
-var _layer_active: int = -1 
+var _layer_active: int = -1  
 var _last_layer: int = -1
 
 
 func _ready() -> void:
+	SettingsMenu.setup_audio()  
 	_player = AudioStreamPlayer.new()
+	_player.bus = SettingsMenu.MUSIC_BUS
 	add_child(_player)
 	_click_player = AudioStreamPlayer.new()
 	_click_player.stream = _load_click()
@@ -66,6 +68,7 @@ func start(stream: AudioStream, new_bpm: float, offset: float = 0.0, lead_in: fl
 	_count_in_beats = ceili(lead_in / seconds_per_beat() - 0.01)
 	_last_beat = floori(song_beat) - 1
 
+
 func start_floor(stream: AudioStream, layer_streams: Array, bars: int) -> void:
 	var loop_len: float = stream.get_length()
 	var new_bpm: float = 60.0 * float(bars * beats_per_measure) / loop_len
@@ -77,13 +80,13 @@ func start_floor(stream: AudioStream, layer_streams: Array, bars: int) -> void:
 	for s: AudioStream in layer_streams:
 		var p: AudioStreamPlayer = AudioStreamPlayer.new()
 		p.stream = _looped(s)
+		p.bus = SettingsMenu.MUSIC_BUS
 		p.volume_db = -80.0
 		add_child(p)
 		_layers.append(p)
 		_layer_levels.append(0.0)
 	start(_looped(stream), new_bpm, 0.0, 0.0, loop_len)
 	floor_running = true
-
 
 func layer_in() -> void:
 	if _layers.is_empty():
@@ -152,7 +155,7 @@ func _update_position() -> void:
 		if not _audio_started and clock >= 0.0:
 			_player.play()
 			for p: AudioStreamPlayer in _layers:
-				p.play()  
+				p.play() 
 			_audio_started = true
 		if _audio_started and _player.playing:
 			var pos: float = _player.get_playback_position()
@@ -204,4 +207,4 @@ func _make_click() -> AudioStreamWAV:
 	s.mix_rate = rate
 	s.stereo = false
 	s.data = data
-	return s
+	return
