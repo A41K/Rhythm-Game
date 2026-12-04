@@ -35,7 +35,14 @@ const HIT_SOUND_PATHS: Array = [
 const QTE_GAP_MIN: float = 8.0  
 const QTE_GAP_MAX: float = 14.0
 const QTE_WINDOW: float = 1.5 
-const QTE_HEAL: float = 10.0
+const QTE_HEAL: float = 15.0
+const COMBO_MILESTONES: Array[int] = [5, 10, 25, 50, 100]
+const COMBO_REPEAT: int = 50  
+const COMBO_SHOW_FROM: int = 0
+const COMBO_LOST_FROM: int = 10  
+const MILESTONE_TIME: float = 1.1
+const COMBO_LOST_TIME: float = 0.7
+const SCORE_ROLL_SPEED: float = 12.0 
 
 @export var scroll_speed: float = 600.0  # pixels per second
 @export var perfect_window: float = 0.045  # seconds, +/-
@@ -78,6 +85,16 @@ var cue_timer: float = 0.0
 var death_flash: float = 0.0
 var death_tex: Texture2D = null
 
+var shown_score: float = 0.0
+var seen_score: int = 0
+var seen_combo: int = 0
+var score_pop: float = 0.0
+var combo_pop: float = 0.0
+var milestone_value: int = 0
+var milestone_timer: float = 0.0
+var lost_value: int = 0
+var lost_timer: float = 0.0
+
 
 func _ready() -> void:
 	_setup_input_map()
@@ -114,6 +131,7 @@ func start_chart(chart_path: String, song_path: String = "", reset_stats: bool =
 	if reset_stats:
 		score = 0
 		combo = 0
+		_reset_stat_fx()
 		qte_next = randf_range(QTE_GAP_MIN, QTE_GAP_MAX) * 0.6
 
 	var chart: Dictionary = _load_chart(chart_path)
@@ -148,7 +166,6 @@ func start_chart(chart_path: String, song_path: String = "", reset_stats: bool =
 	Conductor.start(stream, bpm, offset, spb * COUNT_IN_BEATS)
 	active = true
 
-
 func stop() -> void:
 	active = false
 	qte_active = false
@@ -156,7 +173,6 @@ func stop() -> void:
 	_clear_events()
 	Conductor.stop()
 	queue_redraw()
-
 
 func _process(delta: float) -> void:
 	if not active:
@@ -196,6 +212,7 @@ func _process(delta: float) -> void:
 		if pending_left == 0 and not notes.is_empty():
 			finished = true
 			chart_finished.emit()
+	_tick_stats(delta)
 	queue_redraw()
 
 
@@ -221,7 +238,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			lane_flash[lane] = 1.0
 			_try_hit(lane)
 
-
 func _tick_qte(delta: float) -> void:
 	if qte_active:
 		qte_left -= delta
@@ -236,7 +252,6 @@ func _tick_qte(delta: float) -> void:
 		if qte_next <= 0.0:
 			qte_active = true
 			qte_left = QTE_WINDOW
-
 
 func _try_hit(lane: int) -> void:
 	var t: float = Conductor.song_position - Conductor.input_offset
@@ -270,7 +285,6 @@ func _try_hit(lane: int) -> void:
 		_register(best, "Good")
 	else:
 		_register(best, "Bad")
-
 
 func _register(index: int, judgment: String) -> void:
 	var n: Dictionary = notes[index]
@@ -337,8 +351,8 @@ func _draw() -> void:
 		else:
 			draw_circle(Vector2(cx, y), NOTE_RADIUS - 2.0, LANE_COLORS[look])
 
-	draw_string(font, Vector2(left, 40), "Score %d" % score, HORIZONTAL_ALIGNMENT_LEFT, -1, 20)
-	draw_string(font, Vector2(left, 66), "Combo %d" % combo, HORIZONTAL_ALIGNMENT_LEFT, -1, 20)
+	_draw_stats(font, left, panel_w)
+	_draw_milestone(font, left, vp.y * 0.55)
 	draw_string(font, Vector2(left, vp.y - 24), "offset %+d ms  ( [ ] to adjust )" % roundi(Conductor.input_offset * 1000.0), HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
 	if judgment_timer > 0.0:
 		_draw_judgment(font, left, panel_w, hit_y - 150.0 * dir)
@@ -349,7 +363,6 @@ func _draw() -> void:
 	if death_flash > 0.0:
 		draw_rect(Rect2(0, 0, vp.x, vp.y), Color(0.8, 0.0, 0.05, 0.4 * death_flash))
 	_draw_qte(font, left)
-
 
 func _draw_death_note(c: Vector2) -> void:
 	var r: float = NOTE_RADIUS
@@ -366,7 +379,6 @@ func _draw_death_note(c: Vector2) -> void:
 	draw_circle(c + Vector2(r * 0.2, -r * 0.1), r * 0.14, Color(0.07, 0.0, 0.09))
 	for i in 3:
 		draw_line(Vector2(c.x - r * 0.14 + i * r * 0.14, c.y + r * 0.2), Vector2(c.x - r * 0.14 + i * r * 0.14, c.y + r * 0.42), Color(0.07, 0.0, 0.09), 1.5)
-
 
 func _draw_qte(font: Font, left: float) -> void:
 	var center: Vector2 = Vector2(left - 16.0 - 100.0, 150.0)
@@ -386,7 +398,6 @@ func _draw_qte(font: Font, left: float) -> void:
 		var col: Color = Color("6bbf35") if qte_result_ok else Color(1, 1, 1, 0.6)
 		col.a *= a
 		draw_string(font, center + Vector2(-60.0, 8.0 - 20.0 * (1.0 - qte_result_timer)), qte_result, HORIZONTAL_ALIGNMENT_CENTER, 120.0, 24, col)
-
 
 func _draw_judgment(font: Font, left: float, panel_w: float, hit_y: float) -> void:
 	var age: float = JUDGE_TIME - judgment_timer
@@ -431,7 +442,6 @@ func _load_lane_textures(prefix: String) -> Array[Texture2D]:
 			result.append(null)
 	return result
 
-
 func _setup_input_map() -> void:
 	InputConfig.setup()
 
@@ -444,7 +454,6 @@ func _clear_events() -> void:
 	cue_index = 0
 	cue_timer = 0.0
 	death_flash = 0.0
-
 
 func _build_events(events: Array, spb: float) -> void:
 	var list: Array = events.filter(func(e: Variant) -> bool: return typeof(e) == TYPE_DICTIONARY)
@@ -515,10 +524,8 @@ func _build_events(events: Array, spb: float) -> void:
 			cues.append({"time": time - CUE_LEAD, "text": text, "color": col})
 	cues.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["time"] < b["time"])
 
-
 func _lane_ok(lane: int) -> bool:
 	return lane >= 0 and lane < LANES
-
 
 func _has_duplicates(arr: Array) -> bool:
 	var seen: Dictionary = {}
@@ -592,7 +599,6 @@ func _track_value(kfs: Array[Dictionary], t: float, start: float) -> float:
 			break
 	return v
 
-
 func _receptor_offset(t: float) -> float:
 	var off: float = _track_value(receptor_kfs, t, 0.0)
 	for w: Dictionary in waves:
@@ -601,3 +607,97 @@ func _receptor_offset(t: float) -> float:
 		var env: float = minf(minf((t - float(w["start"])) / 0.4, (float(w["end"]) - t) / 0.4), 1.0)
 		off += float(w["amp"]) * env * sin(TAU * (t - float(w["start"])) / float(w["period"]))
 	return off
+
+func _reset_stat_fx() -> void:
+	shown_score = 0.0
+	seen_score = 0
+	seen_combo = 0
+	score_pop = 0.0
+	combo_pop = 0.0
+	milestone_timer = 0.0
+	lost_timer = 0.0
+
+func _tick_stats(delta: float) -> void:
+	score_pop = maxf(0.0, score_pop - delta * 6.0)
+	combo_pop = maxf(0.0, combo_pop - delta * 6.0)
+	milestone_timer = maxf(0.0, milestone_timer - delta)
+	lost_timer = maxf(0.0, lost_timer - delta)
+
+	if score != seen_score:
+		score_pop = 1.0
+		seen_score = score
+	shown_score = lerpf(shown_score, float(score), 1.0 - exp(-SCORE_ROLL_SPEED * delta))
+	if absf(float(score) - shown_score) < 1.0:
+		shown_score = float(score)
+
+	if combo > seen_combo:
+		combo_pop = 1.0
+		for value in range(seen_combo + 1, combo + 1):
+			if _is_milestone(value):
+				milestone_value = value
+				milestone_timer = MILESTONE_TIME
+	elif combo < seen_combo:
+		if seen_combo >= COMBO_LOST_FROM:
+			lost_value = seen_combo
+			lost_timer = COMBO_LOST_TIME
+		milestone_timer = 0.0
+	seen_combo = combo
+
+func _is_milestone(value: int) -> bool:
+	if COMBO_MILESTONES.has(value):
+		return true
+	return value > 0 and value % COMBO_REPEAT == 0
+
+func _combo_color(value: int) -> Color:
+	if value >= 50:
+		return Color("ff7ad9")
+	if value >= 25:
+		return Color("ffb74d")
+	if value >= 10:
+		return Color("fff176")
+	return Color.WHITE
+
+func _draw_pop_text(font: Font, center: Vector2, text: String, font_size: int, col: Color, zoom: float = 1.0) -> void:
+	var width: float = 320.0
+	var pos: Vector2 = Vector2(-width * 0.5, font_size * 0.35)
+	draw_set_transform(center, 0.0, Vector2(zoom, zoom))
+	draw_string_outline(font, pos, text, HORIZONTAL_ALIGNMENT_CENTER, width, font_size, 6, Color(0, 0, 0, 0.85 * col.a))
+	draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_CENTER, width, font_size, col)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+func _draw_stats(font: Font, left: float, panel_w: float) -> void:
+	var score_at: Vector2 = Vector2(left + panel_w * 0.25, 44.0)
+	var combo_at: Vector2 = Vector2(left + panel_w * 0.75, 40.0)
+	var dim: Color = Color(1, 1, 1, 0.6)
+
+	_draw_pop_text(font, score_at + Vector2(0, -24), "SCORE", 12, dim)
+	_draw_pop_text(font, score_at, str(roundi(shown_score)), 26, Color.WHITE, 1.0 + 0.15 * score_pop)
+
+	if combo >= COMBO_SHOW_FROM:
+		_draw_pop_text(font, combo_at, str(combo), 32, _combo_color(combo), 1.0 + 0.35 * combo_pop * combo_pop)
+		_draw_pop_text(font, combo_at + Vector2(0, 26), "COMBO", 12, dim)
+	elif lost_timer > 0.0:
+		var u: float = 1.0 - lost_timer / COMBO_LOST_TIME
+		var shake: float = sin(u * 40.0) * 6.0 * (1.0 - u)
+		_draw_pop_text(font, combo_at + Vector2(shake, 22.0 * u * u), str(lost_value), 32, Color(0.98, 0.25, 0.28, 1.0 - u))
+
+func _draw_milestone(font: Font, left: float, y: float) -> void:
+	if milestone_timer <= 0.0:
+		return
+	var age: float = MILESTONE_TIME - milestone_timer
+	var alpha: float = clampf(milestone_timer / 0.3, 0.0, 1.0)
+	var zoom: float = 1.0
+	if age < 0.12:
+		zoom = lerpf(0.3, 1.25, age / 0.12)
+	elif age < 0.24:
+		zoom = lerpf(1.25, 1.0, (age - 0.12) / 0.12)
+	var center: Vector2 = Vector2(left - 136.0, y - 18.0 * (1.0 - alpha))
+	var col: Color = _combo_color(milestone_value)
+
+	var ring: float = clampf(age / 0.45, 0.0, 1.0)
+	if ring < 1.0:
+		draw_arc(center, 30.0 + 90.0 * ring, 0.0, TAU, 48, Color(col, 1.0 - ring), 5.0)
+
+	col.a = alpha
+	_draw_pop_text(font, center, str(milestone_value), 72, col, zoom)
+	_draw_pop_text(font, center + Vector2(0, 52), "COMBO!", 28, Color(1, 1, 1, alpha), zoom)

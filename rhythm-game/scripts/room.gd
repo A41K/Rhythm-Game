@@ -1,18 +1,23 @@
 extends Node2D
 
-const COLS: int = 13
-const ROWS: int = 7
+const DEFAULT_COLS: int = 13
+const DEFAULT_ROWS: int = 7
+const MIN_CELLS: int = 3
+const MAX_CELLS: int = 60
 const TILE: float = 80.0
-const ROOM_RECT: Rect2 = Rect2(56, 44, 1040, 560) 
+const VIEW_SIZE: Vector2 = Vector2(1152, 648)
+const CAM_MARGIN: Vector2 = Vector2(56, 44)
+const CAM_SMOOTH: float = 14.0
 const ENGAGE_RANGE: float = 75.0
 const ENGAGE_COOLDOWN: float = 1.2
 const SYNC_PHYSICS_TO_REFRESH: bool = true 
 const DAMAGE_TO_ENEMY: Dictionary = {"Perfect": 6.0, "Good": 4.0, "Bad": 2.0}
-const MISS_DAMAGE_TO_PLAYER: float = 15.0
+const MISS_DAMAGE_TO_PLAYER: float = 10.0
 const PIXEL_ART: bool = true
 const DOOR_DEPTH: float = 40.0 
 const DOOR_ENTRY_OFFSET: float = 100.0 
 const DEFAULT_BG: String = "res://assets/"
+const HUD_FONT: Font = preload("res://assets/BitcountGridDouble-VariableFont_CRSV,ELSH,ELXP,slnt,wght.ttf")
 const BANNER_Y: float = 96.0
 const BANNER_SIZE: int = 40
 const DEFAULT_ROCK: String = "res://assets/sprites/rock.png"
@@ -79,15 +84,36 @@ var rocks: Array[Vector2i] = []
 var spawns: Array[Dictionary] = []  
 var player_start: Vector2 = Vector2.ZERO
 
+var cols: int = DEFAULT_COLS
+var rows: int = DEFAULT_ROWS
+var room_rect: Rect2 = Rect2(56, 44, 1040, 560)
+var camera: Camera2D = null
+var cam_pos: Vector2 = Vector2.ZERO
+var hud: HudCanvas = null
+var pause_menu: PauseMenu = null
+
 var bg: Texture2D = null
 var floor_tex: Texture2D = null
 var rock_tex: Texture2D = null
 var door_open_tex: Texture2D = null
 var door_closed_tex: Texture2D = null
+var floor_color: Color = Color("28282B")
+var border_color: Color = Color("212121")
+var hp_fill: float = 1.0
+var hp_trail: float = 1.0
+
+
+class HudCanvas extends Node2D:
+	var draw_fn: Callable = Callable()
+
+	func _draw() -> void:
+		if draw_fn.is_valid():
+			draw_fn.call(self)
 
 
 func _ready() -> void:
 	Conductor.stop()
+	RenderingServer.set_default_clear_color(Color("212121"))
 	if SYNC_PHYSICS_TO_REFRESH:
 		var hz: float = DisplayServer.screen_get_refresh_rate()
 		if hz > 0.0:
@@ -101,6 +127,7 @@ func _ready() -> void:
 	is_boss_room = current_cell == boss_cell
 	visited_rooms[current_cell] = true
 	room_data = _load_room(room_path)
+	_resolve_size()
 	doors.clear()
 	for side: String in DIRS:
 		if floor_map.has(current_cell + (DIRS[side] as Vector2i)):
@@ -120,6 +147,9 @@ func _ready() -> void:
 				banner_text = (e as Boss).intro_text()
 				banner_timer = 3.0
 				engage_cooldown = 2.5  
+
+	_setup_camera()
+	_setup_hud()
 
 	var layer: CanvasLayer = CanvasLayer.new()
 	add_child(layer)
@@ -231,7 +261,7 @@ func _neighbor_count(cell: Vector2i) -> int:
 
 func _build_nav() -> void:
 	astar = AStarGrid2D.new()
-	astar.region = Rect2i(0, 0, COLS, ROWS)
+	astar.region = Rect2i(0, 0, cols, rows)
 	astar.cell_size = Vector2(TILE, TILE)
 	astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
 	astar.update()
@@ -240,8 +270,8 @@ func _build_nav() -> void:
 
 
 func _world_to_cell(p: Vector2) -> Vector2i:
-	var c: Vector2i = Vector2i(((p - ROOM_RECT.position) / TILE).floor())
-	return Vector2i(clampi(c.x, 0, COLS - 1), clampi(c.y, 0, ROWS - 1))
+	var c: Vector2i = Vector2i(((p - room_rect.position) / TILE).floor())
+	return Vector2i(clampi(c.x, 0, cols - 1), clampi(c.y, 0, rows - 1))
 
 
 func _nav_path(from: Vector2, to: Vector2) -> PackedVector2Array:
@@ -264,8 +294,8 @@ func _nav_path(from: Vector2, to: Vector2) -> PackedVector2Array:
 func _nav_random_point(near: Vector2, radius: float) -> Vector2:
 	for i in 12:
 		var p: Vector2 = near + Vector2.from_angle(randf() * TAU) * randf_range(radius * 0.4, radius)
-		p.x = clampf(p.x, ROOM_RECT.position.x + 40.0, ROOM_RECT.end.x - 40.0)
-		p.y = clampf(p.y, ROOM_RECT.position.y + 40.0, ROOM_RECT.end.y - 40.0)
+		p.x = clampf(p.x, room_rect.position.x + 40.0, room_rect.end.x - 40.0)
+		p.y = clampf(p.y, room_rect.position.y + 40.0, room_rect.end.y - 40.0)
 		if not astar.is_point_solid(_world_to_cell(p)):
 			return p
 	return near
@@ -283,18 +313,76 @@ func _load_room(path: String) -> Dictionary:
 	return data
 
 
+func _resolve_size() -> void:
+	var layout: Array = room_data.get("layout", [])
+	var widest: int = 0
+	for line in layout:
+		widest = maxi(widest, str(line).length())
+	if layout.is_empty() or widest == 0:
+		cols = DEFAULT_COLS
+		rows = DEFAULT_ROWS
+	else:
+		cols = clampi(widest, MIN_CELLS, MAX_CELLS)
+		rows = clampi(layout.size(), MIN_CELLS, MAX_CELLS)
+	var size: Vector2 = Vector2(cols, rows) * TILE
+	var pos: Vector2 = CAM_MARGIN
+	if size.x + CAM_MARGIN.x * 2.0 <= VIEW_SIZE.x:
+		pos.x = (VIEW_SIZE.x - size.x) * 0.5
+	if size.y + CAM_MARGIN.y * 2.0 <= VIEW_SIZE.y:
+		pos.y = (VIEW_SIZE.y - size.y) * 0.5
+	room_rect = Rect2(pos, size)
+
+
+func _camera_target() -> Vector2:
+	var half: Vector2 = VIEW_SIZE * 0.5
+	var lo: Vector2 = room_rect.position - CAM_MARGIN + half
+	var hi: Vector2 = room_rect.end + CAM_MARGIN - half
+	var out: Vector2 = room_rect.get_center()
+	if player == null:
+		return out
+	for axis in 2:
+		if lo[axis] < hi[axis]:
+			out[axis] = clampf(player.position[axis], lo[axis], hi[axis])
+	return out
+
+
+func _setup_camera() -> void:
+	camera = Camera2D.new()
+	add_child(camera)
+	cam_pos = _camera_target()
+	camera.position = cam_pos.round()
+	camera.make_current()
+
+
+func _update_camera(delta: float) -> void:
+	if camera == null:
+		return
+	cam_pos = cam_pos.lerp(_camera_target(), 1.0 - exp(-CAM_SMOOTH * delta))
+	camera.position = cam_pos.round()
+
+
+func _setup_hud() -> void:
+	var hud_layer: CanvasLayer = CanvasLayer.new()
+	hud_layer.layer = 1
+	add_child(hud_layer)
+	hud = HudCanvas.new()
+	hud.draw_fn = _draw_hud
+	hud_layer.add_child(hud)
+	if player != null:
+		hp_fill = clampf(player.hp / player.max_hp, 0.0, 1.0)
+		hp_trail = hp_fill
+
+
 func _parse_layout() -> void:
 	rocks.clear()
 	spawns.clear()
-	player_start = _cell_center(Vector2i(1, ROWS / 2))
-	var rows: Array = room_data.get("layout", [])
-	if rows.size() != ROWS:
-		push_warning("Room '%s': layout needs %d rows, has %d." % [room_path, ROWS, rows.size()])
-	for r in mini(rows.size(), ROWS):
-		var line: String = str(rows[r])
-		if line.length() != COLS:
-			push_warning("Room '%s': row %d needs %d characters, has %d." % [room_path, r, COLS, line.length()])
-		for c in mini(line.length(), COLS):
+	player_start = _cell_center(Vector2i(1, rows / 2))
+	var lines: Array = room_data.get("layout", [])
+	for r in mini(lines.size(), rows):
+		var line: String = str(lines[r])
+		if line.length() != cols:
+			push_warning("Room '%s': row %d has %d characters, the widest row has %d. Missing cells are empty floor." % [room_path, r, line.length(), cols])
+		for c in mini(line.length(), cols):
 			var ch: String = line[c]
 			var cell: Vector2i = Vector2i(c, r)
 			if ch == "#":
@@ -309,11 +397,13 @@ func _parse_layout() -> void:
 
 
 func _is_door_approach(cell: Vector2i) -> bool:
-	if is_boss_room and cell == Vector2i(COLS / 2, ROWS / 2):
+	var mid_x: bool = absf(float(cell.x) + 0.5 - float(cols) * 0.5) < 1.0
+	var mid_y: bool = absf(float(cell.y) + 0.5 - float(rows) * 0.5) < 1.0
+	if is_boss_room and mid_x and mid_y:
 		return true
-	if cell.x == COLS / 2 and (cell.y <= 1 or cell.y >= ROWS - 2):
+	if mid_x and (cell.y <= 1 or cell.y >= rows - 2):
 		return true
-	return cell.y == ROWS / 2 and (cell.x <= 1 or cell.x >= COLS - 2)
+	return mid_y and (cell.x <= 1 or cell.x >= cols - 2)
 
 
 func _load_textures() -> void:
@@ -322,6 +412,8 @@ func _load_textures() -> void:
 	rock_tex = _tex("rock", DEFAULT_ROCK)
 	door_open_tex = _tex("door_open", DEFAULT_DOOR_OPEN)
 	door_closed_tex = _tex("door_closed", DEFAULT_DOOR_CLOSED)
+	floor_color = Color(str(room_data.get("floor_color", "2b2d3a")))
+	border_color = Color(str(room_data.get("border_color", "5b5f7a")))
 
 
 func _tex(key: String, default_path: String) -> Texture2D:
@@ -332,7 +424,7 @@ func _tex(key: String, default_path: String) -> Texture2D:
 
 
 func _cell_center(cell: Vector2i) -> Vector2:
-	return ROOM_RECT.position + (Vector2(cell) + Vector2(0.5, 0.5)) * TILE
+	return room_rect.position + (Vector2(cell) + Vector2(0.5, 0.5)) * TILE
 
 
 func _spawn_player() -> void:
@@ -443,7 +535,7 @@ func _make_enemy(def_in: Variant, type_key: String) -> Enemy:
 	return enemy
 
 func _door_rect(side: String) -> Rect2:
-	var r: Rect2 = ROOM_RECT
+	var r: Rect2 = room_rect
 	var c: Vector2 = r.get_center()
 	match side:
 		"top":
@@ -457,7 +549,7 @@ func _door_rect(side: String) -> Rect2:
 
 
 func _door_entry_point(side: String) -> Vector2:
-	var r: Rect2 = ROOM_RECT
+	var r: Rect2 = room_rect
 	var c: Vector2 = r.get_center()
 	match side:
 		"top":
@@ -520,7 +612,7 @@ func _physics_process(delta: float) -> void:
 			_start_fight(nearest)
 			return
 	else:
-		if is_boss_room and player.position.distance_to(ROOM_RECT.get_center()) < 34.0:
+		if is_boss_room and player.position.distance_to(room_rect.get_center()) < 34.0:
 			_next_floor()
 			return
 		for side: String in doors:
@@ -534,12 +626,35 @@ func _process(delta: float) -> void:
 		p["life"] = float(p["life"]) - delta
 	popups = popups.filter(func(p: Dictionary) -> bool: return float(p["life"]) > 0.0)
 	banner_timer = maxf(0.0, banner_timer - delta)
+	_update_camera(delta)
+	if player != null:
+		var hp_target: float = clampf(player.hp / player.max_hp, 0.0, 1.0)
+		hp_fill = lerpf(hp_fill, hp_target, 1.0 - exp(-18.0 * delta))
+		if hp_target < hp_trail:
+			hp_trail = move_toward(hp_trail, hp_target, 0.3 * delta)
+		else:
+			hp_trail = hp_fill
 	queue_redraw()
+	if hud != null:
+		hud.queue_redraw()
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		if state_text != "" or leaving or get_tree().paused:
+			return
+		get_viewport().set_input_as_handled()
+		pause_menu = PauseMenu.open(self)
+		pause_menu.quit_requested.connect(_on_pause_quit_requested)
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_R:
 		_restart_run()
+
+
+func _on_pause_quit_requested() -> void:
+	get_tree().change_scene_to_file("res://scenes/mainscene.tscn")
 
 
 func _start_fight(e: Enemy) -> void:
@@ -770,50 +885,100 @@ func _on_player_died() -> void:
 	_show_death_screen()
 
 func _draw() -> void:
-	var font: Font = ThemeDB.fallback_font
+	var font: Font = HUD_FONT
 	if bg != null:
-		draw_texture_rect(bg, ROOM_RECT, false)
+		draw_texture_rect(bg, room_rect, false)
 	else:
-		draw_rect(ROOM_RECT, Color("2b2d3a"))
-		for r in ROWS:
-			for c in COLS:
-				var cell_rect: Rect2 = Rect2(ROOM_RECT.position + Vector2(c, r) * TILE, Vector2(TILE, TILE))
+		draw_rect(room_rect, floor_color)
+		for r in rows:
+			for c in cols:
+				var cell_rect: Rect2 = Rect2(room_rect.position + Vector2(c, r) * TILE, Vector2(TILE, TILE))
 				if floor_tex != null:
 					draw_texture_rect(floor_tex, cell_rect, false)
 				else:
 					draw_rect(cell_rect, Color(1, 1, 1, 0.04), false, 1.0)
-	draw_rect(ROOM_RECT, Color("5b5f7a"), false, 4.0)
+	draw_rect(room_rect, border_color, false, 4.0)
 
 	for side: String in doors:
 		_draw_door(side)
 
 	for cell in rocks:
-		var rect: Rect2 = Rect2(ROOM_RECT.position + Vector2(cell) * TILE, Vector2(TILE, TILE))
+		var rect: Rect2 = Rect2(room_rect.position + Vector2(cell) * TILE, Vector2(TILE, TILE))
 		if rock_tex != null:
 			draw_texture_rect(rock_tex, rect, false)
 		else:
 			draw_rect(rect.grow(-4.0), Color("4a4d63"))
 			draw_rect(rect.grow(-4.0), Color("1d1e29"), false, 3.0)
 	_draw_portal(font)
-	draw_rect(Rect2(40, 12, 200, 16), Color(0, 0, 0, 0.5))
-	draw_rect(Rect2(40, 12, 200.0 * clampf(player.hp / player.max_hp, 0.0, 1.0), 16), Color("4fc3f7"))
-	draw_string(font, Vector2(248, 26), "HP %d" % int(player.hp), HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
-	draw_string(font, Vector2(330, 26), "Floor %d  -  %s   (%d left)" % [floor_number, str(room_data.get("name", "")), enemies.size()], HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
-
-	_draw_minimap()
-	_draw_boss_bar(font)
 
 	for p in popups:
 		var a: float = clampf(float(p["life"]) / 0.8, 0.0, 1.0)
 		draw_string(font, p["pos"], p["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(p["color"], a))
 
+func _hud_box(c: CanvasItem, rect: Rect2, fill: Color, border: Color, radius: int) -> void:
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = fill
+	sb.border_color = border
+	sb.set_border_width_all(2 if border.a > 0.0 else 0)
+	sb.set_corner_radius_all(radius)
+	sb.anti_aliasing = true
+	c.draw_style_box(sb, rect)
+
+
+func _draw_hud(c: CanvasItem) -> void:
+	if player == null:
+		return
+	var font: Font = HUD_FONT
+	var ratio: float = clampf(player.hp / player.max_hp, 0.0, 1.0)
+
+	var info: String = "FLOOR %d" % floor_number
+	var room_name: String = str(room_data.get("name", ""))
+	if room_name != "":
+		info += "  ┃  " + room_name
+	var left_txt: String = "CLEARED" if room_cleared else "%d LEFT" % enemies.size()
+	var info_w: float = font.get_string_size(info, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
+	var left_w: float = font.get_string_size(left_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
+
+	var bar_w: float = 220.0
+	var panel_w: float = 14.0 + bar_w + 18.0 + info_w + 22.0 + left_w + 14.0
+	var panel_x: float = (VIEW_SIZE.x - panel_w) * 0.5
+	var bar: Rect2 = Rect2(panel_x + 14.0, 22, bar_w, 20)
+
+	_hud_box(c, bar, Color(0, 0, 0, 0.55), Color(0, 0, 0, 0), 6)
+	if hp_trail > hp_fill + 0.002:
+		_hud_box(c, Rect2(bar.position, Vector2(bar.size.x * hp_trail, bar.size.y)), Color(1, 1, 1, 0.55), Color(0, 0, 0, 0), 6)
+	var fill_col: Color = Color("e05a6a").lerp(Color("66FF00"), clampf((ratio - 0.25) / 0.5, 0.0, 1.0))
+	var fill_w: float = bar.size.x * hp_fill
+	if fill_w >= 4.0:
+		_hud_box(c, Rect2(bar.position, Vector2(fill_w, bar.size.y)), fill_col, Color(0, 0, 0, 0), 6)
+		c.draw_rect(Rect2(bar.position + Vector2(4, 3), Vector2(maxf(fill_w - 8.0, 0.0), 4)), Color(1, 1, 1, 0.22))
+	_hud_box(c, bar, Color(0, 0, 0, 0), Color(1, 1, 1, 0.25), 6)
+
+	var hp_txt: String = "%d / %d" % [int(ceil(player.hp)), int(player.max_hp)]
+	var hp_pos: Vector2 = Vector2(bar.position.x, bar.position.y + 15.0)
+	c.draw_string_outline(font, hp_pos, hp_txt, HORIZONTAL_ALIGNMENT_CENTER, bar.size.x, 13, 4, Color(0, 0, 0, 0.9))
+	c.draw_string(font, hp_pos, hp_txt, HORIZONTAL_ALIGNMENT_CENTER, bar.size.x, 13, Color.WHITE)
+
+	var x: float = bar.end.x + 18.0
+	c.draw_string(font, Vector2(x, 37), info, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.85, 0.88, 1.0))
+	x += info_w + 11.0
+	c.draw_line(Vector2(x, 20), Vector2(x, 44), Color(1, 1, 1, 0.15), 1.0)
+	x += 11.0
+	var left_col: Color = Color("6bbf35") if room_cleared else Color("ffb74d")
+	c.draw_string(font, Vector2(x, 37), left_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, left_col)
+
+	_draw_minimap(c)
+	_draw_boss_bar(c, font)
+
 	if state_text == "" and banner_timer > 0.0:
 		var fade: float = clampf(banner_timer, 0.0, 1.0)
-		var banner_pos: Vector2 = Vector2(ROOM_RECT.position.x, BANNER_Y)
-		draw_string_outline(font, banner_pos, banner_text, HORIZONTAL_ALIGNMENT_CENTER, ROOM_RECT.size.x, BANNER_SIZE, 8, Color(0, 0, 0, fade))
-		draw_string(font, banner_pos, banner_text, HORIZONTAL_ALIGNMENT_CENTER, ROOM_RECT.size.x, BANNER_SIZE, Color(1, 1, 1, fade))
+		var banner_pos: Vector2 = Vector2(CAM_MARGIN.x, BANNER_Y)
+		var banner_w: float = VIEW_SIZE.x - CAM_MARGIN.x * 2.0
+		c.draw_string_outline(font, banner_pos, banner_text, HORIZONTAL_ALIGNMENT_CENTER, banner_w, BANNER_SIZE, 8, Color(0, 0, 0, fade))
+		c.draw_string(font, banner_pos, banner_text, HORIZONTAL_ALIGNMENT_CENTER, banner_w, BANNER_SIZE, Color(1, 1, 1, fade))
 
-func _draw_minimap() -> void:
+
+func _draw_minimap(c: CanvasItem) -> void:
 	var cell_size: Vector2 = Vector2(24, 17)
 	var gap: float = 4.0
 	var origin: Vector2 = Vector2(1060, 70)
@@ -832,9 +997,9 @@ func _draw_minimap() -> void:
 			col = Color("8a3b3b") if not cleared_rooms.has(cell) else Color("9aa3c7")
 		if cell == boss_cell:
 			col = Color("b8458e") if seen else Color(0.72, 0.27, 0.56, 0.5)
-		draw_rect(rect, col)
+		c.draw_rect(rect, col)
 		if cell == current_cell:
-			draw_rect(rect.grow(2.0), Color.WHITE, false, 2.0)
+			c.draw_rect(rect.grow(2.0), Color.WHITE, false, 2.0)
 
 
 func _draw_door(side: String) -> void:
@@ -860,26 +1025,26 @@ func _draw_door(side: String) -> void:
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
-func _draw_boss_bar(font: Font) -> void:
+func _draw_boss_bar(c: CanvasItem, font: Font) -> void:
 	for e in enemies:
 		var boss: Boss = e as Boss
 		if boss == null:
 			continue
-		var bar: Rect2 = Rect2(ROOM_RECT.get_center().x - 200.0, 622.0, 400.0, 12.0)
-		draw_string(font, Vector2(bar.position.x, 616.0), boss.boss_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
-		draw_rect(bar, Color(0, 0, 0, 0.6))
-		draw_rect(Rect2(bar.position, Vector2(bar.size.x * clampf(boss.hp / boss.max_hp, 0.0, 1.0), bar.size.y)), Color("e05a6a"))
+		var bar: Rect2 = Rect2(VIEW_SIZE.x * 0.5 - 200.0, 622.0, 400.0, 12.0)
+		c.draw_string(font, Vector2(bar.position.x, 616.0), boss.boss_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
+		c.draw_rect(bar, Color(0, 0, 0, 0.6))
+		c.draw_rect(Rect2(bar.position, Vector2(bar.size.x * clampf(boss.hp / boss.max_hp, 0.0, 1.0), bar.size.y)), Color("e05a6a"))
 		for t in boss.phase_thresholds:
 			var x: float = bar.position.x + bar.size.x * float(t)
-			draw_line(Vector2(x, bar.position.y - 2.0), Vector2(x, bar.end.y + 2.0), Color(1, 1, 1, 0.8), 2.0)
-		draw_rect(bar, Color(1, 1, 1, 0.5), false, 1.0)
+			c.draw_line(Vector2(x, bar.position.y - 2.0), Vector2(x, bar.end.y + 2.0), Color(1, 1, 1, 0.8), 2.0)
+		c.draw_rect(bar, Color(1, 1, 1, 0.5), false, 1.0)
 		return
 
 
 func _draw_portal(font: Font) -> void:
 	if not (is_boss_room and room_cleared):
 		return
-	var c: Vector2 = ROOM_RECT.get_center()
+	var c: Vector2 = room_rect.get_center()
 	var t: float = Time.get_ticks_msec() * 0.003
 	draw_circle(c, 30.0, Color(0.12, 0.04, 0.25))
 	for i in 3:
@@ -895,7 +1060,7 @@ func _build_walls() -> void:
 	var body: StaticBody2D = StaticBody2D.new()
 	add_child(body)
 	var t: float = 40.0
-	var r: Rect2 = ROOM_RECT
+	var r: Rect2 = room_rect
 	var rects: Array[Rect2] = [
 		Rect2(r.position.x - t, r.position.y - t, r.size.x + 2.0 * t, t),  # top
 		Rect2(r.position.x - t, r.end.y, r.size.x + 2.0 * t, t),  # bottom
@@ -913,8 +1078,8 @@ func _build_rocks() -> void:
 	for cell in rocks:
 		solid[cell] = true
 	var taken: Dictionary = {}
-	for row in ROWS:
-		for col in COLS:
+	for row in rows:
+		for col in cols:
 			var start: Vector2i = Vector2i(col, row)
 			if not solid.has(start) or taken.has(start):
 				continue
@@ -934,7 +1099,7 @@ func _build_rocks() -> void:
 			for yy in h:
 				for xx in w:
 					taken[Vector2i(col + xx, row + yy)] = true
-			_add_box(body, Rect2(ROOM_RECT.position + Vector2(start) * TILE, Vector2(w, h) * TILE))
+			_add_box(body, Rect2(room_rect.position + Vector2(start) * TILE, Vector2(w, h) * TILE))
 
 
 func _add_box(body: StaticBody2D, rect: Rect2) -> void:
