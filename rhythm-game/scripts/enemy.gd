@@ -9,6 +9,8 @@ signal died
 @export var random_chart: bool = true  
 @export_dir var chart_dir: String = "res://charts"  
 @export var chart_pool: Array[String] = [] 
+@export_file("*.json") var kit_path: String = "" 
+@export var kit_tags: Array = []
 @export_file("*.png", "*.webp", "*.jpg") var sprite_path: String = "res://assets/downcircle.png"
 @export var chart_events: Array = []
 @export_range(0.0, 1.0) var death_note_chance: float = 0.0

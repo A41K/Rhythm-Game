@@ -10,7 +10,7 @@ config_version=5
 
 [application]
 
-config/name="Rhythm Game"
+config/name="Colosseum MAIN"
 run/main_scene="uid://54nyey11bvcm"
 config/features=PackedStringArray("4.7", "Forward Plus")
 config/icon="res://icon.svg"

@@ -12,6 +12,7 @@ signal phase_changed(phase: int)
 @export var reward: Dictionary = {"type": "max_hp", "amount": 20}
 @export var enrage_damage_mult: float = 1.75
 @export var leech_heal: float = 4.0
+@export var restart_chart_on_phase: bool = true
 @export var phase_events: Array = []
 @export var phase_death_note_chance: Array = [] 
 

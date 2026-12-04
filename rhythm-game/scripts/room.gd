@@ -17,6 +17,11 @@ const PIXEL_ART: bool = true
 const DOOR_DEPTH: float = 40.0 
 const DOOR_ENTRY_OFFSET: float = 100.0 
 const DEFAULT_BG: String = "res://assets/"
+const FLOOR_LAYER_DIR: String = "res://music/layers"  
+const FLOOR_BARS: int = 16  
+const ALERT_SOUND: String = "res://music/alert.ogg"  
+const ALERT_DB: float = 0.0
+const ALERT_TIME: float = 0.6 
 const HUD_FONT: Font = preload("res://assets/BitcountGridDouble-VariableFont_CRSV,ELSH,ELXP,slnt,wght.ttf")
 const BANNER_Y: float = 96.0
 const BANNER_SIZE: int = 40
@@ -44,6 +49,7 @@ const DEFAULT_ROOM: Dictionary = {
 @export_dir var pool_dir: String = "res://rooms/pool"
 @export var rooms_per_floor: int = 8
 @export_dir var boss_dir: String = "res://rooms/boss"
+@export_file("*.ogg", "*.wav", "*.mp3") var room_music: String = "res://music/room_ambient.ogg" 
 
 var path_to: Callable = Callable()
 var random_point: Callable = Callable()
@@ -69,6 +75,9 @@ var fighting: bool = false
 var engage_cooldown: float = 0.0
 var room_cleared: bool = false
 var is_boss_room: bool = false
+var fight_token: int = 0 
+var alert_timer: float = 0.0
+var alert_enemy: Enemy = null
 var last_reward_text: String = ""
 var leaving: bool = false
 var state_text: String = ""
@@ -112,7 +121,6 @@ class HudCanvas extends Node2D:
 
 
 func _ready() -> void:
-	Conductor.stop()
 	RenderingServer.set_default_clear_color(Color("212121"))
 	if SYNC_PHYSICS_TO_REFRESH:
 		var hz: float = DisplayServer.screen_get_refresh_rate()
@@ -135,6 +143,8 @@ func _ready() -> void:
 	_parse_layout()
 	_build_nav()
 	_load_textures()
+	_start_floor_music()
+	Conductor.layer_out()  
 	room_cleared = cleared_rooms.has(current_cell)
 
 	_build_walls()
@@ -510,6 +520,10 @@ func _make_enemy(def_in: Variant, type_key: String) -> Enemy:
 		enemy.chart_dir = str(def["chart_dir"])
 	if def.has("song"):
 		enemy.song_path = str(def["song"])
+	if def.has("kit"):
+		enemy.kit_path = str(def["kit"])
+	if def.has("kit_tags"):
+		enemy.kit_tags = def["kit_tags"]
 	if def.has("events"):
 		enemy.chart_events = def["events"]
 	if def.has("death_note_chance"):
@@ -591,7 +605,6 @@ func _use_door(side: String) -> void:
 	saved_hp = player.hp
 	current_cell += DIRS[side] as Vector2i
 	entered_from = _opposite(side)
-	Conductor.stop()
 	get_tree().reload_current_scene.call_deferred()
 
 func _physics_process(delta: float) -> void:
@@ -626,6 +639,7 @@ func _process(delta: float) -> void:
 		p["life"] = float(p["life"]) - delta
 	popups = popups.filter(func(p: Dictionary) -> bool: return float(p["life"]) > 0.0)
 	banner_timer = maxf(0.0, banner_timer - delta)
+	alert_timer = maxf(0.0, alert_timer - delta)
 	_update_camera(delta)
 	if player != null:
 		var hp_target: float = clampf(player.hp / player.max_hp, 0.0, 1.0)
@@ -654,7 +668,41 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _on_pause_quit_requested() -> void:
+	Conductor.stop()
 	get_tree().change_scene_to_file("res://scenes/mainscene.tscn")
+
+func _start_floor_music() -> void:
+	if Conductor.floor_running:
+		return
+	if not ResourceLoader.exists(room_music):
+		return
+	Conductor.start_floor(load(room_music), _load_layers(), FLOOR_BARS)
+
+func _load_layers() -> Array:
+	var out: Array = []
+	var seen: Array[String] = []
+	var files: PackedStringArray = DirAccess.get_files_at(FLOOR_LAYER_DIR)
+	files.sort()
+	for f: String in files:
+		var file_name: String = f.trim_suffix(".import").trim_suffix(".remap")
+		if file_name.get_extension() not in ["ogg", "mp3"] or seen.has(file_name):
+			continue
+		seen.append(file_name)
+		var path: String = FLOOR_LAYER_DIR.path_join(file_name)
+		if ResourceLoader.exists(path):
+			out.append(load(path))
+	return out
+
+
+func _play_alert() -> void:
+	if not ResourceLoader.exists(ALERT_SOUND):
+		return
+	var p: AudioStreamPlayer = AudioStreamPlayer.new()
+	p.stream = load(ALERT_SOUND)
+	p.volume_db = ALERT_DB
+	add_child(p)
+	p.finished.connect(p.queue_free)
+	p.play()
 
 
 func _start_fight(e: Enemy) -> void:
@@ -666,7 +714,21 @@ func _start_fight(e: Enemy) -> void:
 	for other in enemies:
 		if other != e:
 			other.hold = true 
-	battle.start_chart(e.pick_chart(), e.song_path, true, e.battle_options())
+	fight_token += 1
+	alert_enemy = e
+	alert_timer = ALERT_TIME
+	_play_alert()
+	Conductor.layer_in()
+	get_tree().create_timer(ALERT_TIME).timeout.connect(_begin_chart.bind(e, fight_token))
+
+
+func _begin_chart(e: Enemy, token: int) -> void:
+	if token != fight_token or not fighting or active_enemy != e or not is_instance_valid(e):
+		return  
+	if e.kit_path != "":
+		battle.start_kit(e.kit_path, e.song_path, true, e.kit_tags)
+	else:
+		battle.start_chart(e.pick_chart(), e.song_path, true, e.battle_options())
 
 
 func _on_note_judged(judgment: String, _lane: int) -> void:
@@ -728,6 +790,9 @@ func _on_enemy_died(e: Enemy) -> void:
 		active_enemy = null
 		battle.stop()
 		player.can_move = true
+		fight_token += 1
+		alert_timer = 0.0
+		Conductor.layer_out()
 		engage_cooldown = ENGAGE_COOLDOWN
 		for other in enemies:
 			other.hold = false
@@ -774,7 +839,7 @@ func _on_boss_phase(_phase: int, boss: Boss) -> void:
 	banner_text = boss.phase_message()
 	banner_timer = 2.0
 	_spawn_minions(boss)
-	if fighting and active_enemy == boss:
+	if fighting and active_enemy == boss and boss.restart_chart_on_phase and boss.kit_path == "":
 		battle.start_chart.call_deferred(boss.pick_chart(), boss.song_path, false, boss.battle_options())
 
 
@@ -797,7 +862,6 @@ func _next_floor() -> void:
 	saved_hp = player.hp
 	floor_number += 1
 	floor_map = {}
-	Conductor.stop()
 	get_tree().reload_current_scene.call_deferred()
 
 
@@ -808,7 +872,6 @@ func _restart_run() -> void:
 	saved_hp = -1.0
 	saved_max_hp = -1.0
 	last_boss = ""
-	Conductor.stop()
 	get_tree().reload_current_scene()
 
 
@@ -875,6 +938,9 @@ func _show_death_screen() -> void:
 
 
 func _on_player_died() -> void:
+	Conductor.layer_out()
+	fight_token += 1
+	alert_timer = 0.0
 	fighting = false
 	battle.stop()
 	for e in enemies:
@@ -910,6 +976,12 @@ func _draw() -> void:
 			draw_rect(rect.grow(-4.0), Color("4a4d63"))
 			draw_rect(rect.grow(-4.0), Color("1d1e29"), false, 3.0)
 	_draw_portal(font)
+
+	if alert_timer > 0.0 and is_instance_valid(alert_enemy):
+		var hop: float = absf(sin(Time.get_ticks_msec() * 0.018)) * 8.0
+		var spot: Vector2 = alert_enemy.position + Vector2(-9.0, -alert_enemy.collision_radius - 46.0 - hop)
+		draw_string_outline(font, spot, "!", HORIZONTAL_ALIGNMENT_LEFT, -1, 52, 8, Color.BLACK)
+		draw_string(font, spot, "!", HORIZONTAL_ALIGNMENT_LEFT, -1, 52, Color("ffd94a"))
 
 	for p in popups:
 		var a: float = clampf(float(p["life"]) / 0.8, 0.0, 1.0)

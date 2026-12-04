@@ -21,6 +21,7 @@ const JUDGE_TEXTURES: Dictionary = {
 const JUDGE_TIME: float = 0.6
 const JUDGE_SIZE: float = 200.0
 const COUNT_IN_BEATS: int = 4
+const KIT_LOOKAHEAD: float = 1.5
 
 const DEATH_NOTE_DAMAGE: float = -1.0  
 const DEATH_NOTE_TEXTURE: String = "res://assets/ui/death_note.png"  
@@ -49,7 +50,7 @@ const SCORE_ROLL_SPEED: float = 12.0
 @export var good_window: float = 0.090
 @export var bad_window: float = 0.135
 @export var death_hit_window: float = 0.075
-@export var hit_volume_db: float = -12.0
+@export var hit_volume_db: float = 0.0
 
 enum State { PENDING, HIT, MISSED, PASSED }
 
@@ -65,6 +66,11 @@ var lane_flash: Array[float] = [0.0, 0.0, 0.0, 0.0]
 var note_tex: Array[Texture2D] = []
 var receptor_tex: Array[Texture2D] = []
 var judge_tex: Dictionary = {}
+var kit_mode: bool = false
+var kit_slots: Array = []  
+var kit_next: int = 0
+var kit_spb: float = 0.5
+var kit_phrase_time: float = 8.0
 var hit_player: AudioStreamPlayer = null
 var qte_active: bool = false
 var qte_left: float = 0.0
@@ -126,6 +132,7 @@ func _on_beat(_beat_number: int) -> void:
 func start_chart(chart_path: String, song_path: String = "", reset_stats: bool = true, options: Dictionary = {}) -> void:
 	notes.clear()
 	_clear_events()
+	kit_mode = false
 	finished = false
 	qte_active = false
 	if reset_stats:
@@ -135,14 +142,15 @@ func start_chart(chart_path: String, song_path: String = "", reset_stats: bool =
 		qte_next = randf_range(QTE_GAP_MIN, QTE_GAP_MAX) * 0.6
 
 	var chart: Dictionary = _load_chart(chart_path)
-	var bpm: float = float(chart.get("bpm", 120.0))
-	var offset: float = float(chart.get("offset", 0.0))
+	var synced: bool = Conductor.floor_running  
+	var bpm: float = Conductor.bpm if synced else float(chart.get("bpm", 120.0))
+	var offset: float = 0.0 if synced else float(chart.get("offset", 0.0))
 	var spb: float = 60.0 / bpm
 	for n in chart.get("notes", []):
 		var kind: String = str(n.get("type", "normal"))
 		var lane: int = clampi(int(n["lane"]), 0, LANES - 1)
 		notes.append({
-			"time": float(n["beat"]) * spb,
+			"time": float(n["time"]) if n.has("time") else float(n["beat"]) * spb,  
 			"lane": lane,  
 			"base_lane": lane,  
 			"type": kind, 
@@ -159,19 +167,121 @@ func start_chart(chart_path: String, song_path: String = "", reset_stats: bool =
 	_build_events(events, spb)
 	_apply_lane_events()
 
-	var stream: AudioStream = null
-	var song: String = song_path if song_path != "" else str(chart.get("song", ""))
-	if song != "" and ResourceLoader.exists(song):
-		stream = load(song)
-	Conductor.start(stream, bpm, offset, spb * COUNT_IN_BEATS)
+	if synced:
+		Conductor.sync_chart(COUNT_IN_BEATS)
+	else:
+		var stream: AudioStream = null
+		var song: String = song_path if song_path != "" else str(chart.get("song", ""))
+		if song != "" and ResourceLoader.exists(song):
+			stream = load(song)
+		Conductor.start(stream, bpm, offset, spb * COUNT_IN_BEATS)
 	active = true
+
+func start_kit(kit_path: String, song_override: String = "", reset_stats: bool = true, tags: Array = []) -> void:
+	var kit: Dictionary = _read_json(kit_path)
+	if not kit.has("phrases"):
+		push_warning("Kit '%s' missing or invalid, falling back to a random chart." % kit_path)
+		start_chart("", song_override, reset_stats)
+		return
+	notes.clear()
+	_clear_events()
+	finished = false
+	qte_active = false
+	if reset_stats:
+		score = 0
+		combo = 0
+		_reset_stat_fx()
+		qte_next = randf_range(QTE_GAP_MIN, QTE_GAP_MAX) * 0.6
+
+	var synced: bool = Conductor.floor_running
+	var bpb: int = Conductor.beats_per_measure if synced else int(kit.get("beats_per_bar", 4))
+	var loop_bars: int = int(kit.get("loop_bars", 16))
+	var phrase_bars: int = maxi(1, int(kit.get("phrase_bars", 4)))
+	var slot_count: int = maxi(1, loop_bars / phrase_bars)
+	var spb: float = Conductor.seconds_per_beat() if synced else 60.0 / float(kit.get("bpm", 120.0))
+	var loop_len: float = spb * bpb * loop_bars
+
+	var stream: AudioStream = null
+	var song: String = song_override if song_override != "" else str(kit.get("song", ""))
+	if not synced and song != "" and ResourceLoader.exists(song):
+		stream = (load(song) as AudioStream).duplicate()
+		MusicManager.make_loop(stream)
+		var real_len: float = stream.get_length()
+		if real_len > 0.0:
+			if absf(real_len - loop_len) > 0.05:
+				push_warning("Kit '%s': the loop is %.3fs but %d bars at %.2f BPM is %.3fs. Using the real length." % [kit_path, real_len, loop_bars, 60.0 / spb, loop_len])
+			loop_len = real_len
+			spb = loop_len / float(bpb * loop_bars)
+
+	kit_slots = []
+	var every: Array = []
+	for i in slot_count:
+		kit_slots.append([])
+		every.append([])
+	for p: Dictionary in kit["phrases"]:
+		var slot: int = int(p.get("slot", 0)) % slot_count
+		var tag: String = str(p.get("tag", ""))
+		every[slot].append(p)
+		if tags.is_empty() or tag == "" or tags.has(tag):
+			kit_slots[slot].append(p)
+	for i in slot_count:
+		if (kit_slots[i] as Array).is_empty():
+			kit_slots[i] = every[i]
+
+	kit_mode = true
+	kit_spb = spb
+	kit_phrase_time = spb * bpb * phrase_bars
+	kit_next = 0
+	if synced:
+		Conductor.sync_chart(COUNT_IN_BEATS)
+	else:
+		Conductor.beats_per_measure = bpb
+		Conductor.start(stream, 60.0 / spb, float(kit.get("offset", 0.0)), spb * COUNT_IN_BEATS, loop_len if stream != null else 0.0)
+	active = true
+	_fill_kit(0.0)
+
+
+func _fill_kit(t: float) -> void:
+	var added: bool = false
+	while float(kit_next) * kit_phrase_time < t + kit_phrase_time * KIT_LOOKAHEAD:
+		var options: Array = kit_slots[kit_next % kit_slots.size()]
+		if not options.is_empty():
+			var phrase: Dictionary = options.pick_random()
+			var base: float = float(kit_next) * kit_phrase_time
+			for n in phrase.get("notes", []):
+				var lane: int = clampi(int(n["lane"]), 0, LANES - 1)
+				notes.append({
+					"time": base + float(n["beat"]) * kit_spb,
+					"lane": lane,
+					"base_lane": lane,
+					"type": "normal",
+					"damage": DEATH_NOTE_DAMAGE,
+					"shifts": [],
+					"state": State.PENDING,
+				})
+				added = true
+		kit_next += 1
+	if added:
+		notes.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["time"] < b["time"])
+
+
+func _read_json(path: String) -> Dictionary:
+	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if file != null:
+		var data: Variant = JSON.parse_string(file.get_as_text())
+		if typeof(data) == TYPE_DICTIONARY:
+			return data
+	return {}
+
 
 func stop() -> void:
 	active = false
+	kit_mode = false
 	qte_active = false
 	notes.clear()
 	_clear_events()
-	Conductor.stop()
+	if not Conductor.floor_running:
+		Conductor.stop()
 	queue_redraw()
 
 func _process(delta: float) -> void:
@@ -193,6 +303,12 @@ func _process(delta: float) -> void:
 	if Conductor.song_position > 0.0 and not finished:
 		_tick_qte(delta)
 
+	if kit_mode:
+		var tk: float = Conductor.song_position - Conductor.input_offset
+		_fill_kit(tk)
+		while not notes.is_empty() and notes[0]["state"] != State.PENDING and float(notes[0]["time"]) < tk - 3.0:
+			notes.pop_front()
+
 	if not finished:
 		var t: float = Conductor.song_position - Conductor.input_offset
 		var pending_left: int = 0
@@ -209,7 +325,7 @@ func _process(delta: float) -> void:
 					return
 			else:
 				pending_left += 1
-		if pending_left == 0 and not notes.is_empty():
+		if pending_left == 0 and not notes.is_empty() and not kit_mode:
 			finished = true
 			chart_finished.emit()
 	_tick_stats(delta)
