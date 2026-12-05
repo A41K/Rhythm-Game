@@ -10,18 +10,18 @@ const CAM_MARGIN: Vector2 = Vector2(56, 44)
 const CAM_SMOOTH: float = 14.0
 const ENGAGE_RANGE: float = 75.0
 const ENGAGE_COOLDOWN: float = 1.2
-const SYNC_PHYSICS_TO_REFRESH: bool = true 
+const SYNC_PHYSICS_TO_REFRESH: bool = true
 const DAMAGE_TO_ENEMY: Dictionary = {"Perfect": 6.0, "Good": 4.0, "Bad": 2.0}
 const MISS_DAMAGE_TO_PLAYER: float = 10.0
 const PIXEL_ART: bool = true
-const DOOR_DEPTH: float = 40.0 
-const DOOR_ENTRY_OFFSET: float = 100.0 
+const DOOR_DEPTH: float = 40.0
+const DOOR_ENTRY_OFFSET: float = 100.0
 const DEFAULT_BG: String = "res://assets/"
-const FLOOR_LAYER_DIR: String = "res://music/layers"  
-const FLOOR_BARS: int = 16  
-const ALERT_SOUND: String = "res://music/alert.ogg"  
+const FLOOR_LAYER_DIR: String = "res://music/layers"
+const FLOOR_BARS: int = 16
+const ALERT_SOUND: String = "res://music/alert.ogg"
 const ALERT_DB: float = 0.0
-const ALERT_TIME: float = 0.6 
+const ALERT_TIME: float = 0.6
 const HUD_FONT: Font = preload("res://assets/BitcountGridDouble-VariableFont_CRSV,ELSH,ELXP,slnt,wght.ttf")
 const BANNER_Y: float = 96.0
 const BANNER_SIZE: int = 40
@@ -49,22 +49,22 @@ const DEFAULT_ROOM: Dictionary = {
 @export_dir var pool_dir: String = "res://rooms/pool"
 @export var rooms_per_floor: int = 8
 @export_dir var boss_dir: String = "res://rooms/boss"
-@export_file("*.ogg", "*.wav", "*.mp3") var room_music: String = "res://music/room_ambient.ogg" 
+@export_file("*.ogg", "*.wav", "*.mp3") var room_music: String = "res://music/room_ambient.ogg"
 
 var path_to: Callable = Callable()
 var random_point: Callable = Callable()
 
-static var floor_map: Dictionary = {}  
-static var cleared_rooms: Dictionary = {}  
-static var visited_rooms: Dictionary = {}  
+static var floor_map: Dictionary = {}
+static var cleared_rooms: Dictionary = {}
+static var visited_rooms: Dictionary = {}
 static var current_cell: Vector2i = Vector2i.ZERO
-static var entered_from: String = ""  
+static var entered_from: String = ""
 static var saved_hp: float = -1.0
-static var saved_max_hp: float = -1.0  
+static var saved_max_hp: float = -1.0
 static var boss_cell: Vector2i = Vector2i(9999, 9999)
 static var last_boss: String = ""
 static var floor_number: int = 1
-static var perk_damage_mult: float = 1.0  
+static var perk_damage_mult: float = 1.0
 
 const Player = preload("res://scripts/player.gd")
 var player: Player
@@ -75,7 +75,7 @@ var fighting: bool = false
 var engage_cooldown: float = 0.0
 var room_cleared: bool = false
 var is_boss_room: bool = false
-var fight_token: int = 0 
+var fight_token: int = 0
 var alert_timer: float = 0.0
 var alert_enemy: Enemy = null
 var last_reward_text: String = ""
@@ -87,10 +87,10 @@ var popups: Array[Dictionary] = []
 
 var room_path: String = ""
 var room_data: Dictionary = {}
-var doors: Dictionary = {}  
+var doors: Dictionary = {}
 var astar: AStarGrid2D = null
 var rocks: Array[Vector2i] = []
-var spawns: Array[Dictionary] = []  
+var spawns: Array[Dictionary] = []
 var player_start: Vector2 = Vector2.ZERO
 
 var cols: int = DEFAULT_COLS
@@ -144,7 +144,7 @@ func _ready() -> void:
 	_build_nav()
 	_load_textures()
 	_start_floor_music()
-	Conductor.layer_out()  
+	Conductor.layer_out()
 	room_cleared = cleared_rooms.has(current_cell)
 
 	_build_walls()
@@ -156,7 +156,7 @@ func _ready() -> void:
 			if e is Boss:
 				banner_text = (e as Boss).intro_text()
 				banner_timer = 3.0
-				engage_cooldown = 2.5  
+				engage_cooldown = 2.5
 
 	_setup_camera()
 	_setup_hud()
@@ -210,7 +210,7 @@ func _add_boss_room() -> void:
 		for side: String in DIRS:
 			var n: Vector2i = cell + (DIRS[side] as Vector2i)
 			if floor_map.has(n) or _neighbor_count(n) != 1:
-				continue 
+				continue
 			var d: int = dist[cell]
 			cands.append([n, d])
 			max_d = maxi(max_d, d)
@@ -254,9 +254,9 @@ func _generate_floor() -> void:
 		var from: Vector2i = floor_map.keys().pick_random()
 		var cell: Vector2i = from + (DIRS.values().pick_random() as Vector2i)
 		if floor_map.has(cell) or _neighbor_count(cell) > 1:
-			continue 
+			continue
 		if bag.is_empty():
-			bag = pool.duplicate()  
+			bag = pool.duplicate()
 			bag.shuffle()
 		floor_map[cell] = bag.pop_back()
 	_add_boss_room()
@@ -445,7 +445,7 @@ func _spawn_player() -> void:
 		player.position = _door_entry_point(entered_from)
 
 	add_child(player)
-	
+
 	player.visible = true
 	player.modulate = Color.WHITE
 	player.z_index = 100
@@ -503,18 +503,18 @@ func _make_enemy(def_in: Variant, type_key: String) -> Enemy:
 	if enemy == null:
 		enemy = Boss.new() if def.has("boss") else Enemy.new()
 
-	if def.has("sprite"):  
+	if def.has("sprite"):
 		var sprite_file: String = str(def["sprite"])
 		if ResourceLoader.exists(sprite_file):
 			enemy.sprite_path = sprite_file
 		else:
 			push_warning("Room '%s': enemy sprite '%s' not found, keeping the default." % [room_path, sprite_file])
-	if def.has("color"): 
+	if def.has("color"):
 		enemy.color = Color(str(def["color"]))
-	if def.has("chart"):  
+	if def.has("chart"):
 		enemy.chart_path = str(def["chart"])
 		enemy.random_chart = false
-	if def.has("charts"):  
+	if def.has("charts"):
 		enemy.chart_pool.assign(def["charts"])
 	if def.has("chart_dir"):
 		enemy.chart_dir = str(def["chart_dir"])
@@ -671,34 +671,34 @@ func _on_pause_quit_requested() -> void:
 	Conductor.stop()
 	get_tree().change_scene_to_file("res://scenes/mainscene.tscn")
 
+
 func _start_floor_music() -> void:
 	if Conductor.floor_running:
 		return
-	if not ResourceLoader.exists(room_music):
+	var song: String = AudioFiles.find(room_music)
+	if song == "":
+		push_warning("[Audio] Floor song not found: %s" % room_music)
 		return
-	Conductor.start_floor(load(room_music), _load_layers(), FLOOR_BARS)
+	var layers: Array = _load_layers()
+	Conductor.start_floor(load(song), layers, FLOOR_BARS)
+	print("[Audio] Floor song started: %s  (%d instruments)" % [song, layers.size()])
+
 
 func _load_layers() -> Array:
 	var out: Array = []
-	var seen: Array[String] = []
-	var files: PackedStringArray = DirAccess.get_files_at(FLOOR_LAYER_DIR)
-	files.sort()
-	for f: String in files:
-		var file_name: String = f.trim_suffix(".import").trim_suffix(".remap")
-		if file_name.get_extension() not in ["ogg", "mp3"] or seen.has(file_name):
-			continue
-		seen.append(file_name)
-		var path: String = FLOOR_LAYER_DIR.path_join(file_name)
-		if ResourceLoader.exists(path):
-			out.append(load(path))
+	for path: String in AudioFiles.list_audio(FLOOR_LAYER_DIR):
+		out.append(load(path))
+	if out.is_empty():
+		push_warning("[Audio] No instruments found in %s" % FLOOR_LAYER_DIR)
 	return out
 
 
 func _play_alert() -> void:
-	if not ResourceLoader.exists(ALERT_SOUND):
+	var sound: String = AudioFiles.find(ALERT_SOUND)
+	if sound == "":
 		return
 	var p: AudioStreamPlayer = AudioStreamPlayer.new()
-	p.stream = load(ALERT_SOUND)
+	p.stream = load(sound)
 	p.volume_db = ALERT_DB
 	add_child(p)
 	p.finished.connect(p.queue_free)
@@ -713,7 +713,7 @@ func _start_fight(e: Enemy) -> void:
 	e.engaged = true
 	for other in enemies:
 		if other != e:
-			other.hold = true 
+			other.hold = true
 	fight_token += 1
 	alert_enemy = e
 	alert_timer = ALERT_TIME
@@ -724,7 +724,7 @@ func _start_fight(e: Enemy) -> void:
 
 func _begin_chart(e: Enemy, token: int) -> void:
 	if token != fight_token or not fighting or active_enemy != e or not is_instance_valid(e):
-		return  
+		return
 	if e.kit_path != "":
 		battle.start_kit(e.kit_path, e.song_path, true, e.kit_tags)
 	else:
@@ -1134,10 +1134,10 @@ func _build_walls() -> void:
 	var t: float = 40.0
 	var r: Rect2 = room_rect
 	var rects: Array[Rect2] = [
-		Rect2(r.position.x - t, r.position.y - t, r.size.x + 2.0 * t, t),  # top
-		Rect2(r.position.x - t, r.end.y, r.size.x + 2.0 * t, t),  # bottom
-		Rect2(r.position.x - t, r.position.y, t, r.size.y),  # left
-		Rect2(r.end.x, r.position.y, t, r.size.y),  # right
+		Rect2(r.position.x - t, r.position.y - t, r.size.x + 2.0 * t, t),
+		Rect2(r.position.x - t, r.end.y, r.size.x + 2.0 * t, t),
+		Rect2(r.position.x - t, r.position.y, t, r.size.y),
+		Rect2(r.end.x, r.position.y, t, r.size.y),
 	]
 	for rect in rects:
 		_add_box(body, rect)

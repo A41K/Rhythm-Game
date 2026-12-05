@@ -1,7 +1,7 @@
 class_name RhythmBattle
 extends Node2D
 
-signal note_judged(judgment: String, lane: int)  # "Perfect", "Good", "Bad", "Miss"
+signal note_judged(judgment: String, lane: int)
 signal chart_finished
 signal qte_succeeded(heal_amount: float)
 signal death_note_hit(lane: int, damage: float)
@@ -23,30 +23,30 @@ const JUDGE_SIZE: float = 200.0
 const COUNT_IN_BEATS: int = 4
 const KIT_LOOKAHEAD: float = 1.5
 
-const DEATH_NOTE_DAMAGE: float = -1.0  
-const DEATH_NOTE_TEXTURE: String = "res://assets/ui/death_note.png"  
-const TOP_HIT_Y: float = 110.0  
-const SLIDE_TIME: float = 0.2 
+const DEATH_NOTE_DAMAGE: float = -1.0
+const DEATH_NOTE_TEXTURE: String = "res://assets/ui/death_note.png"
+const TOP_HIT_Y: float = 110.0
+const SLIDE_TIME: float = 0.2
 const CUE_LEAD: float = 0.35
 const CUE_TIME: float = 1.2
 
 const HIT_SOUND_PATHS: Array = [
 	"res://misc_audio/click.mp3",
 ]
-const QTE_GAP_MIN: float = 8.0  
+const QTE_GAP_MIN: float = 8.0
 const QTE_GAP_MAX: float = 14.0
-const QTE_WINDOW: float = 1.5 
+const QTE_WINDOW: float = 1.5
 const QTE_HEAL: float = 15.0
 const COMBO_MILESTONES: Array[int] = [5, 10, 25, 50, 100]
-const COMBO_REPEAT: int = 50  
+const COMBO_REPEAT: int = 50
 const COMBO_SHOW_FROM: int = 0
-const COMBO_LOST_FROM: int = 10  
+const COMBO_LOST_FROM: int = 10
 const MILESTONE_TIME: float = 1.1
 const COMBO_LOST_TIME: float = 0.7
-const SCORE_ROLL_SPEED: float = 12.0 
+const SCORE_ROLL_SPEED: float = 12.0
 
-@export var scroll_speed: float = 600.0  # pixels per second
-@export var perfect_window: float = 0.045  # seconds, +/-
+@export var scroll_speed: float = 600.0
+@export var perfect_window: float = 0.045
 @export var good_window: float = 0.090
 @export var bad_window: float = 0.135
 @export var death_hit_window: float = 0.075
@@ -67,7 +67,7 @@ var note_tex: Array[Texture2D] = []
 var receptor_tex: Array[Texture2D] = []
 var judge_tex: Dictionary = {}
 var kit_mode: bool = false
-var kit_slots: Array = []  
+var kit_slots: Array = []
 var kit_next: int = 0
 var kit_spb: float = 0.5
 var kit_phrase_time: float = 8.0
@@ -79,10 +79,10 @@ var qte_result: String = ""
 var qte_result_ok: bool = false
 var qte_result_timer: float = 0.0
 
-var remap_events: Array[Dictionary] = []  
-var receptor_kfs: Array[Dictionary] = [] 
-var flip_kfs: Array[Dictionary] = []  
-var waves: Array[Dictionary] = [] 
+var remap_events: Array[Dictionary] = []
+var receptor_kfs: Array[Dictionary] = []
+var flip_kfs: Array[Dictionary] = []
+var waves: Array[Dictionary] = []
 var cues: Array[Dictionary] = []
 var cue_index: int = 0
 var cue_text: String = ""
@@ -108,8 +108,9 @@ func _ready() -> void:
 	hit_player.max_polyphony = 4
 	hit_player.volume_db = hit_volume_db
 	for path: String in HIT_SOUND_PATHS:
-		if ResourceLoader.exists(path):
-			hit_player.stream = load(path)
+		var found: String = AudioFiles.find(path)
+		if found != "":
+			hit_player.stream = load(found)
 			break
 	if hit_player.stream == null:
 		push_warning("Hit sound Click.mp3 not found, tried: %s" % str(HIT_SOUND_PATHS))
@@ -142,7 +143,7 @@ func start_chart(chart_path: String, song_path: String = "", reset_stats: bool =
 		qte_next = randf_range(QTE_GAP_MIN, QTE_GAP_MAX) * 0.6
 
 	var chart: Dictionary = _load_chart(chart_path)
-	var synced: bool = Conductor.floor_running  
+	var synced: bool = Conductor.floor_running
 	var bpm: float = Conductor.bpm if synced else float(chart.get("bpm", 120.0))
 	var offset: float = 0.0 if synced else float(chart.get("offset", 0.0))
 	var spb: float = 60.0 / bpm
@@ -150,10 +151,10 @@ func start_chart(chart_path: String, song_path: String = "", reset_stats: bool =
 		var kind: String = str(n.get("type", "normal"))
 		var lane: int = clampi(int(n["lane"]), 0, LANES - 1)
 		notes.append({
-			"time": float(n["time"]) if n.has("time") else float(n["beat"]) * spb,  
-			"lane": lane,  
-			"base_lane": lane,  
-			"type": kind, 
+			"time": float(n["time"]) if n.has("time") else float(n["beat"]) * spb,
+			"lane": lane,
+			"base_lane": lane,
+			"type": kind,
 			"damage": float(n.get("damage", DEATH_NOTE_DAMAGE)),
 			"shifts": [],
 			"state": State.PENDING,
@@ -162,7 +163,7 @@ func start_chart(chart_path: String, song_path: String = "", reset_stats: bool =
 	_inject_death_notes(float(options.get("death_note_chance", 0.0)), spb)
 
 	var events: Array = []
-	events.append_array(chart.get("events", []))  
+	events.append_array(chart.get("events", []))
 	events.append_array(options.get("events", []))
 	_build_events(events, spb)
 	_apply_lane_events()
@@ -376,7 +377,7 @@ func _try_hit(lane: int) -> void:
 	for i in notes.size():
 		var n: Dictionary = notes[i]
 		if float(n["time"]) - t > bad_window:
-			break  
+			break
 		if n["state"] != State.PENDING or n["lane"] != lane:
 			continue
 		var dt: float = absf(float(n["time"]) - t)
@@ -384,7 +385,7 @@ func _try_hit(lane: int) -> void:
 			best = i
 			best_dt = dt
 	if best == -1 or best_dt > bad_window:
-		return  
+		return
 	if notes[best]["type"] == "death":
 		if best_dt > death_hit_window:
 			return
@@ -430,7 +431,7 @@ func _draw() -> void:
 	var font: Font = ThemeDB.fallback_font
 	var t: float = Conductor.song_position
 	var flip: float = _track_value(flip_kfs, t, 0.0)
-	var dir: float = lerpf(1.0, -1.0, flip) 
+	var dir: float = lerpf(1.0, -1.0, flip)
 	var hit_y: float = clampf(lerpf(vp.y - 110.0, TOP_HIT_Y, flip) + _receptor_offset(t), 70.0, vp.y - 70.0)
 
 	draw_rect(Rect2(left - 16.0, 0, panel_w + 32.0, vp.y), Color(0, 0, 0, 0.65))
@@ -499,7 +500,7 @@ func _draw_death_note(c: Vector2) -> void:
 func _draw_qte(font: Font, left: float) -> void:
 	var center: Vector2 = Vector2(left - 16.0 - 100.0, 150.0)
 	if qte_active:
-		var p: float = clampf(qte_left / QTE_WINDOW, 0.0, 1.0)  
+		var p: float = clampf(qte_left / QTE_WINDOW, 0.0, 1.0)
 		var pulse: float = 1.0 + 0.06 * sin(Time.get_ticks_msec() * 0.02)
 		draw_circle(center, 44.0 * pulse, Color(0.25, 0.8, 0.35, 0.35))
 		draw_arc(center, 44.0, 0.0, TAU, 48, Color("6bbf35"), 4.0)
@@ -517,12 +518,12 @@ func _draw_qte(font: Font, left: float) -> void:
 
 func _draw_judgment(font: Font, left: float, panel_w: float, hit_y: float) -> void:
 	var age: float = JUDGE_TIME - judgment_timer
-	var alpha: float = clampf(judgment_timer / 0.2, 0.0, 1.0) 
+	var alpha: float = clampf(judgment_timer / 0.2, 0.0, 1.0)
 	var pop: float = 1.0
 	if age < 0.07:
-		pop = lerpf(0.4, 1.25, age / 0.07)  
+		pop = lerpf(0.4, 1.25, age / 0.07)
 	elif age < 0.15:
-		pop = lerpf(1.25, 1.0, (age - 0.07) / 0.08) 
+		pop = lerpf(1.25, 1.0, (age - 0.07) / 0.08)
 	var center: Vector2 = Vector2(left + panel_w * 0.5, hit_y - 12.0 * (1.0 - alpha))
 	if judge_tex.has(last_judgment):
 		var tex: Texture2D = judge_tex[last_judgment]

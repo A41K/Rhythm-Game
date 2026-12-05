@@ -26,23 +26,24 @@ var _start_usec: int = 0
 var _lead_in: float = 0.0
 var _audio_started: bool = false
 var _last_beat: int = -1
-var loop_length: float = 0.0  
-var _loops: int = 0  
+var loop_length: float = 0.0
+var _loops: int = 0
 var _last_audio_pos: float = 0.0
+var _is_web: bool = OS.has_feature("web")
+var _web_time: float = 0.0
 
-
-const LAYER_FADE_IN: float = 1.0  
-const LAYER_FADE_OUT: float = 2.5  
-const LAYER_GAIN_DB: float = 2.0  
-var floor_running: bool = false  
-var _layers: Array[AudioStreamPlayer] = []  
+const LAYER_FADE_IN: float = 1.0
+const LAYER_FADE_OUT: float = 2.5
+const LAYER_GAIN_DB: float = 2.0
+var floor_running: bool = false
+var _layers: Array[AudioStreamPlayer] = []
 var _layer_levels: Array[float] = []
-var _layer_active: int = -1  
+var _layer_active: int = -1
 var _last_layer: int = -1
 
 
 func _ready() -> void:
-	SettingsMenu.setup_audio()  
+	SettingsMenu.setup_audio()
 	_player = AudioStreamPlayer.new()
 	_player.bus = SettingsMenu.MUSIC_BUS
 	add_child(_player)
@@ -62,6 +63,7 @@ func start(stream: AudioStream, new_bpm: float, offset: float = 0.0, lead_in: fl
 	_lead_in = lead_in
 	_player.stream = stream
 	_audio_started = false
+	_web_time = 0.0
 	_start_usec = Time.get_ticks_usec()
 	running = true
 	_update_position()
@@ -88,6 +90,7 @@ func start_floor(stream: AudioStream, layer_streams: Array, bars: int) -> void:
 	start(_looped(stream), new_bpm, 0.0, 0.0, loop_len)
 	floor_running = true
 
+
 func layer_in() -> void:
 	if _layers.is_empty():
 		return
@@ -97,8 +100,10 @@ func layer_in() -> void:
 	_layer_active = i
 	_last_layer = i
 
+
 func layer_out() -> void:
 	_layer_active = -1
+
 
 func sync_chart(lead_beats: int = 4) -> void:
 	_update_position()
@@ -133,6 +138,8 @@ func _process(delta: float) -> void:
 		_layers[i].volume_db = linear_to_db(_layer_levels[i]) + LAYER_GAIN_DB if _layer_levels[i] > 0.001 else -80.0
 	if not running:
 		return
+	if _is_web and _audio_started:
+		_web_time += delta
 	_update_position()
 	var current_beat: int = floori(song_beat)
 	while _last_beat < current_beat:
@@ -155,12 +162,15 @@ func _update_position() -> void:
 		if not _audio_started and clock >= 0.0:
 			_player.play()
 			for p: AudioStreamPlayer in _layers:
-				p.play() 
+				p.play()
 			_audio_started = true
-		if _audio_started and _player.playing:
+			_web_time = maxf(clock, 0.0)
+		if _audio_started and _is_web:
+			clock = _web_time
+		elif _audio_started and _player.playing:
 			var pos: float = _player.get_playback_position()
 			if loop_length > 0.0 and pos < _last_audio_pos - loop_length * 0.5:
-				_loops += 1  
+				_loops += 1
 			_last_audio_pos = pos
 			clock = float(_loops) * loop_length + pos \
 				+ AudioServer.get_time_since_last_mix() \
@@ -188,8 +198,8 @@ func _click() -> void:
 func _load_click() -> AudioStream:
 	var base: String = metronome_path.get_basename()
 	for ext: String in [metronome_path.get_extension(), "ogg", "wav", "mp3"]:
-		var p: String = base + "." + ext
-		if ResourceLoader.exists(p):
+		var p: String = AudioFiles.find(base + "." + ext)
+		if p != "":
 			return load(p)
 	return _make_click()
 
@@ -207,4 +217,4 @@ func _make_click() -> AudioStreamWAV:
 	s.mix_rate = rate
 	s.stereo = false
 	s.data = data
-	return
+	return s
