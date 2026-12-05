@@ -45,7 +45,6 @@ var _last_layer: int = -1
 func _ready() -> void:
 	SettingsMenu.setup_audio()
 	_player = AudioStreamPlayer.new()
-	_player.bus = SettingsMenu.MUSIC_BUS
 	add_child(_player)
 	_click_player = AudioStreamPlayer.new()
 	_click_player.stream = _load_click()
@@ -82,7 +81,6 @@ func start_floor(stream: AudioStream, layer_streams: Array, bars: int) -> void:
 	for s: AudioStream in layer_streams:
 		var p: AudioStreamPlayer = AudioStreamPlayer.new()
 		p.stream = _looped(s)
-		p.bus = SettingsMenu.MUSIC_BUS
 		p.volume_db = -80.0
 		add_child(p)
 		_layers.append(p)
@@ -135,7 +133,11 @@ func _process(delta: float) -> void:
 		var target: float = 1.0 if i == _layer_active else 0.0
 		var fade: float = LAYER_FADE_IN if target > _layer_levels[i] else LAYER_FADE_OUT
 		_layer_levels[i] = move_toward(_layer_levels[i], target, delta / fade)
-		_layers[i].volume_db = linear_to_db(_layer_levels[i]) + LAYER_GAIN_DB if _layer_levels[i] > 0.001 else -80.0
+		if _layer_levels[i] > 0.001:
+			_layers[i].volume_db = linear_to_db(_layer_levels[i]) + LAYER_GAIN_DB + SettingsMenu.music_db()
+		else:
+			_layers[i].volume_db = -80.0
+	_player.volume_db = SettingsMenu.music_db()
 	if not running:
 		return
 	if _is_web and _audio_started:

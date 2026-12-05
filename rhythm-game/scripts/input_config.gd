@@ -72,7 +72,7 @@ static func key_name(code: int) -> String:
 	if code <= 0:
 		return "-"
 	var shown: Key = code as Key
-	if DisplayServer.get_name() != "headless":
+	if DisplayServer.get_name() != "headless" and not OS.has_feature("web"):
 		var mapped: Key = DisplayServer.keyboard_get_keycode_from_physical(shown)
 		if mapped != KEY_NONE:
 			shown = mapped

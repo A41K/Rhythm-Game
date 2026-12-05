@@ -4,7 +4,6 @@ signal closed
 
 const SCENE_PATH: String = "res://scenes/settings_menu.tscn"
 const SAVE_PATH: String = "user://settings.cfg"
-const MUSIC_BUS: String = "Music"
 const FADE_TIME: float = 0.15
 
 static var music_volume: float = 1.0
@@ -19,36 +18,28 @@ var _old_focus: Control = null
 @onready var _value_label: Label = %MusicValue
 @onready var _close_button: Button = %Close
 
+
 static func setup_audio() -> void:
 	var cfg: ConfigFile = ConfigFile.new()
 	if cfg.load(SAVE_PATH) == OK:
 		music_volume = clampf(float(cfg.get_value("audio", "music_volume", 1.0)), 0.0, 1.0)
-	if AudioServer.get_bus_index(MUSIC_BUS) == -1:
-		AudioServer.add_bus()
-		var i: int = AudioServer.bus_count - 1
-		AudioServer.set_bus_name(i, MUSIC_BUS)
-		AudioServer.set_bus_send(i, "Master")
-	_apply_music_volume()
 
 
 static func set_music_volume(value: float) -> void:
 	music_volume = clampf(value, 0.0, 1.0)
-	_apply_music_volume()
 
 
 static func save() -> void:
 	var cfg: ConfigFile = ConfigFile.new()
-	cfg.load(SAVE_PATH)  
+	cfg.load(SAVE_PATH)
 	cfg.set_value("audio", "music_volume", music_volume)
 	cfg.save(SAVE_PATH)
 
 
-static func _apply_music_volume() -> void:
-	var i: int = AudioServer.get_bus_index(MUSIC_BUS)
-	if i == -1:
-		return
-	AudioServer.set_bus_mute(i, music_volume <= 0.001)
-	AudioServer.set_bus_volume_db(i, linear_to_db(maxf(music_volume, 0.001)))
+static func music_db() -> float:
+	if music_volume <= 0.001:
+		return -80.0
+	return linear_to_db(music_volume)
 
 
 static func open(parent: Node, pause_tree: bool = false) -> SettingsMenu:
